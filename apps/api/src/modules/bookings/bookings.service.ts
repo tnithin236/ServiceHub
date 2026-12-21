@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { BookingStatus, UserRole, VerificationStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { assertCanTransition } from './booking-state-machine';
 import { CreateBookingDto, TransitionBookingDto } from './dto/bookings.dto';
 
@@ -13,7 +14,10 @@ const DEFAULT_COMMISSION_PCT = 15;
 
 @Injectable()
 export class BookingsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+  ) {}
 
   async createBooking(userId: string, dto: CreateBookingDto) {
     const customer = await this.prisma.customerProfile.findUnique({
@@ -99,15 +103,33 @@ export class BookingsService {
         },
       });
 
-      return tx.booking.findUnique({
+      const created = await tx.booking.findUnique({
         where: { id: booking.id },
         include: {
           service: true,
-          provider: { select: { id: true, businessName: true, city: true } },
+          provider: {
+            select: {
+              id: true,
+              businessName: true,
+              city: true,
+              user: { select: { phone: true } },
+            },
+          },
           address: true,
           events: { orderBy: { createdAt: 'asc' } },
         },
       });
+
+      if (created?.provider.user.phone) {
+        await this.notifications.enqueueBookingNotification({
+          event: 'BOOKING_REQUESTED',
+          bookingId: created.id,
+          recipientPhone: created.provider.user.phone,
+          message: `New booking request for ${created.service.name}`,
+        });
+      }
+
+      return created;
     });
   }
 
@@ -157,12 +179,24 @@ export class BookingsService {
         },
       });
 
-      return tx.booking.findUnique({
+      const result = await tx.booking.findUnique({
         where: { id: updated.id },
         include: {
+          customer: { select: { user: { select: { phone: true } } } },
           events: { orderBy: { createdAt: 'asc' } },
         },
       });
+
+      if (result?.customer.user.phone) {
+        await this.notifications.enqueueBookingNotification({
+          event: `BOOKING_${dto.targetStatus}`,
+          bookingId: result.id,
+          recipientPhone: result.customer.user.phone,
+          message: `Your booking status is now ${dto.targetStatus}`,
+        });
+      }
+
+      return result;
     });
   }
 

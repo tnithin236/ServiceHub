@@ -1,5 +1,6 @@
+import { BullModule } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { PrismaModule } from './prisma/prisma.module';
 import { HealthModule } from './modules/health/health.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -8,6 +9,8 @@ import { ProvidersModule } from './modules/providers/providers.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
 import { PaymentsModule } from './modules/payments/payments.module';
+import { ReviewsModule } from './modules/reviews/reviews.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 
 @Module({
   imports: [
@@ -15,7 +18,18 @@ import { PaymentsModule } from './modules/payments/payments.module';
       isGlobal: true,
       envFilePath: ['../../.env', '.env'],
     }),
+    BullModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        connection: {
+          host: config.get<string>('REDIS_HOST') ?? 'localhost',
+          port: Number(config.get<string>('REDIS_PORT') ?? 6379),
+        },
+      }),
+    }),
     PrismaModule,
+    NotificationsModule,
     HealthModule,
     AuthModule,
     UsersModule,
@@ -23,6 +37,7 @@ import { PaymentsModule } from './modules/payments/payments.module';
     CatalogModule,
     BookingsModule,
     PaymentsModule,
+    ReviewsModule,
   ],
 })
 export class AppModule {}
