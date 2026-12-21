@@ -1,0 +1,228 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { BookingStatus, UserRole, VerificationStatus } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { assertCanTransition } from './booking-state-machine';
+import { CreateBookingDto, TransitionBookingDto } from './dto/bookings.dto';
+
+const DEFAULT_COMMISSION_PCT = 15;
+
+@Injectable()
+export class BookingsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async createBooking(userId: string, dto: CreateBookingDto) {
+    const customer = await this.prisma.customerProfile.findUnique({
+      where: { userId },
+    });
+    if (!customer) {
+      throw new NotFoundException('Customer profile not found');
+    }
+
+    const address = await this.prisma.address.findFirst({
+      where: { id: dto.addressId, customerId: customer.id },
+    });
+    if (!address) {
+      throw new BadRequestException('Address not found for this customer');
+    }
+
+    const providerService = await this.prisma.providerService.findUnique({
+      where: {
+        providerId_serviceId: {
+          providerId: dto.providerId,
+          serviceId: dto.serviceId,
+        },
+      },
+      include: {
+        provider: true,
+        service: true,
+      },
+    });
+
+    if (!providerService || !providerService.isAvailable) {
+      throw new BadRequestException(
+        'Selected provider does not offer this service',
+      );
+    }
+
+    if (
+      providerService.provider.verificationStatus !==
+      VerificationStatus.VERIFIED
+    ) {
+      throw new BadRequestException('Provider is not verified yet');
+    }
+
+    const scheduledDate = new Date(dto.scheduledAt);
+    if (scheduledDate <= new Date()) {
+      throw new BadRequestException('scheduledAt must be in the future');
+    }
+
+    const commissionRule = await this.prisma.commissionRule.findFirst({
+      where: { categoryId: providerService.service.categoryId },
+      orderBy: { effectiveFrom: 'desc' },
+    });
+
+    const commissionPct = commissionRule?.percentage ?? DEFAULT_COMMISSION_PCT;
+    const baseAmountPaise = providerService.pricePaise;
+    const commissionPaise = Math.round((baseAmountPaise * commissionPct) / 100);
+    const providerEarningPaise = baseAmountPaise - commissionPaise;
+    const totalAmountPaise = baseAmountPaise;
+
+    return this.prisma.$transaction(async (tx) => {
+      const booking = await tx.booking.create({
+        data: {
+          customerId: customer.id,
+          providerId: dto.providerId,
+          serviceId: dto.serviceId,
+          addressId: dto.addressId,
+          scheduledAt: scheduledDate,
+          status: BookingStatus.REQUESTED,
+          baseAmountPaise,
+          commissionPaise,
+          providerEarningPaise,
+          totalAmountPaise,
+          notes: dto.notes,
+        },
+      });
+
+      await tx.bookingEvent.create({
+        data: {
+          bookingId: booking.id,
+          fromStatus: null,
+          toStatus: BookingStatus.REQUESTED,
+          actorId: userId,
+          reason: 'Booking created by customer',
+        },
+      });
+
+      return tx.booking.findUnique({
+        where: { id: booking.id },
+        include: {
+          service: true,
+          provider: { select: { id: true, businessName: true, city: true } },
+          address: true,
+          events: { orderBy: { createdAt: 'asc' } },
+        },
+      });
+    });
+  }
+
+  async transitionBooking(
+    bookingId: string,
+    actorId: string,
+    actorRole: UserRole,
+    dto: TransitionBookingDto,
+  ) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        customer: { select: { userId: true } },
+        provider: { select: { userId: true } },
+      },
+    });
+
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+
+    const isOwner =
+      booking.customer.userId === actorId ||
+      booking.provider.userId === actorId ||
+      actorRole === UserRole.ADMIN ||
+      actorRole === UserRole.SUPPORT;
+
+    if (!isOwner) {
+      throw new ForbiddenException('You are not a participant in this booking');
+    }
+
+    assertCanTransition(booking.status, dto.targetStatus, actorRole);
+
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.booking.update({
+        where: { id: booking.id },
+        data: { status: dto.targetStatus },
+      });
+
+      await tx.bookingEvent.create({
+        data: {
+          bookingId: booking.id,
+          fromStatus: booking.status,
+          toStatus: dto.targetStatus,
+          actorId,
+          reason: dto.reason,
+        },
+      });
+
+      return tx.booking.findUnique({
+        where: { id: updated.id },
+        include: {
+          events: { orderBy: { createdAt: 'asc' } },
+        },
+      });
+    });
+  }
+
+  async listMyBookings(userId: string, role: UserRole) {
+    if (role === UserRole.ADMIN || role === UserRole.SUPPORT) {
+      return this.prisma.booking.findMany({
+        orderBy: { createdAt: 'desc' },
+        include: {
+          service: true,
+          provider: { select: { id: true, businessName: true } },
+          customer: { select: { id: true, userId: true } },
+        },
+      });
+    }
+
+    if (role === UserRole.PROVIDER) {
+      return this.prisma.booking.findMany({
+        where: { provider: { userId } },
+        orderBy: { createdAt: 'desc' },
+        include: { service: true, address: true },
+      });
+    }
+
+    return this.prisma.booking.findMany({
+      where: { customer: { userId } },
+      orderBy: { createdAt: 'desc' },
+      include: {
+        service: true,
+        provider: { select: { id: true, businessName: true } },
+        address: true,
+      },
+    });
+  }
+
+  async getBookingById(bookingId: string, userId: string, role: UserRole) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: {
+        customer: { select: { id: true, userId: true } },
+        provider: { select: { id: true, userId: true, businessName: true } },
+        service: true,
+        address: true,
+        events: { orderBy: { createdAt: 'asc' } },
+      },
+    });
+
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+
+    const canView =
+      booking.customer.userId === userId ||
+      booking.provider.userId === userId ||
+      role === UserRole.ADMIN ||
+      role === UserRole.SUPPORT;
+
+    if (!canView) {
+      throw new ForbiddenException('You do not have access to this booking');
+    }
+
+    return booking;
+  }
+}

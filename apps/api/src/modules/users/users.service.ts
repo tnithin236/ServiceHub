@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { CreateAddressDto } from './dto/address.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 
 @Injectable()
@@ -54,6 +55,49 @@ export class UsersService {
         role: true,
         status: true,
         createdAt: true,
+      },
+    });
+  }
+
+  async listAddresses(userId: string) {
+    const profile = await this.prisma.customerProfile.findUnique({
+      where: { userId },
+    });
+    if (!profile) {
+      throw new NotFoundException('Customer profile not found');
+    }
+
+    return this.prisma.address.findMany({
+      where: { customerId: profile.id },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+    });
+  }
+
+  async addAddress(userId: string, dto: CreateAddressDto) {
+    const profile = await this.prisma.customerProfile.upsert({
+      where: { userId },
+      update: {},
+      create: { userId },
+    });
+
+    if (dto.isDefault) {
+      await this.prisma.address.updateMany({
+        where: { customerId: profile.id, isDefault: true },
+        data: { isDefault: false },
+      });
+    }
+
+    return this.prisma.address.create({
+      data: {
+        customerId: profile.id,
+        label: dto.label,
+        line1: dto.line1,
+        line2: dto.line2,
+        city: dto.city,
+        pincode: dto.pincode,
+        latitude: dto.latitude,
+        longitude: dto.longitude,
+        isDefault: dto.isDefault ?? false,
       },
     });
   }
