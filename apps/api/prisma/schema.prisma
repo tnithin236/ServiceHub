@@ -82,6 +82,7 @@ model User {
   providerProfile ProviderProfile?
   reviewedDocs    VerificationDocument[] @relation("DocumentReviewer")
   bookingEvents   BookingEvent[]
+  refreshTokens   RefreshToken[]
 }
 
 model CustomerProfile {
@@ -322,4 +323,29 @@ model CommissionRule {
   effectiveFrom DateTime  @default(now())
   effectiveTo   DateTime?
   createdAt     DateTime  @default(now())
+}
+
+model OtpCode {
+  id         String    @id @default(cuid())
+  phone      String
+  codeHash   String
+  expiresAt  DateTime
+  attempts   Int       @default(0)
+  verifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([phone, createdAt])
+}
+
+model RefreshToken {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique
+  deviceInfo String?
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
 }
