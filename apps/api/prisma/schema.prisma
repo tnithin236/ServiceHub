@@ -1,0 +1,325 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CUSTOMER
+  PROVIDER
+  ADMIN
+  SUPPORT
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING
+}
+
+enum VerificationStatus {
+  PENDING
+  UNDER_REVIEW
+  VERIFIED
+  REJECTED
+}
+
+enum BookingStatus {
+  REQUESTED
+  PROVIDER_ACCEPTED
+  CONFIRMED
+  PROVIDER_EN_ROUTE
+  IN_PROGRESS
+  COMPLETED
+  SETTLED
+  REJECTED
+  EXPIRED
+  CANCELLED_BY_CUSTOMER
+  CANCELLED_BY_PROVIDER
+  RESCHEDULED
+  DISPUTED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  CREATED
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+}
+
+enum LedgerEntryType {
+  CUSTOMER_PAYMENT
+  COMMISSION
+  PROVIDER_EARNING
+  REFUND
+  PAYOUT
+}
+
+enum PayoutStatus {
+  PENDING
+  ON_HOLD
+  SETTLED
+  FAILED
+  REVERSED
+}
+
+model User {
+  id        String     @id @default(cuid())
+  role      UserRole   @default(CUSTOMER)
+  phone     String     @unique
+  email     String?    @unique
+  name      String?
+  status    UserStatus @default(ACTIVE)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  customerProfile CustomerProfile?
+  providerProfile ProviderProfile?
+  reviewedDocs    VerificationDocument[] @relation("DocumentReviewer")
+  bookingEvents   BookingEvent[]
+}
+
+model CustomerProfile {
+  id        String    @id @default(cuid())
+  userId    String    @unique
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  addresses Address[]
+  bookings  Booking[]
+  reviews   Review[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
+model Address {
+  id         String          @id @default(cuid())
+  customerId String
+  customer   CustomerProfile @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  label      String          // e.g., "Home", "Office"
+  line1      String
+  line2      String?
+  city       String
+  pincode    String
+  latitude   Float
+  longitude  Float
+  isDefault  Boolean         @default(false)
+  bookings   Booking[]
+  createdAt  DateTime        @default(now())
+}
+
+model ProviderProfile {
+  id                 String             @id @default(cuid())
+  userId             String             @unique
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  businessName       String
+  bio                String?
+  city               String
+  serviceRadiusKm    Float              @default(10)
+  latitude           Float?
+  longitude          Float?
+  verificationStatus VerificationStatus @default(PENDING)
+  razorpayAccountId  String?            // Razorpay Route linked account ID
+  ratingAvg          Float              @default(0)
+  ratingCount        Int                @default(0)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  documents        VerificationDocument[]
+  providerServices ProviderService[]
+  workingHours     WorkingHours[]
+  timeOffs         TimeOff[]
+  bookings         Booking[]
+  payouts          Payout[]
+  reviews          Review[]
+}
+
+model VerificationDocument {
+  id         String             @id @default(cuid())
+  providerId String
+  provider   ProviderProfile    @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  docType    String             // e.g., "AADHAAR", "PAN", "TRADE_LICENSE"
+  fileUrl    String
+  status     VerificationStatus @default(PENDING)
+  notes      String?
+  reviewerId String?
+  reviewer   User?              @relation("DocumentReviewer", fields: [reviewerId], references: [id])
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+}
+
+model Category {
+  id              String           @id @default(cuid())
+  name            String           @unique
+  slug            String           @unique
+  description     String?
+  isActive        Boolean          @default(true)
+  services        Service[]
+  commissionRules CommissionRule[]
+  createdAt       DateTime         @default(now())
+}
+
+model Service {
+  id               String            @id @default(cuid())
+  categoryId       String
+  category         Category          @relation(fields: [categoryId], references: [id])
+  name             String
+  description      String?
+  basePricePaise   Int               // Stored in paise (1 INR = 100 paise)
+  unit             String            @default("per_visit")
+  isActive         Boolean           @default(true)
+  providerServices ProviderService[]
+  bookings         Booking[]
+  createdAt        DateTime          @default(now())
+}
+
+model ProviderService {
+  id          String          @id @default(cuid())
+  providerId  String
+  provider    ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  serviceId   String
+  service     Service         @relation(fields: [serviceId], references: [id])
+  pricePaise  Int             // Provider's custom price in paise
+  isAvailable Boolean         @default(true)
+
+  @@unique([providerId, serviceId])
+}
+
+model WorkingHours {
+  id         String          @id @default(cuid())
+  providerId String
+  provider   ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  dayOfWeek  Int             // 0 = Sunday .. 6 = Saturday
+  startTime  String          // "09:00"
+  endTime    String          // "18:00"
+  isOpen     Boolean         @default(true)
+
+  @@unique([providerId, dayOfWeek])
+}
+
+model TimeOff {
+  id         String          @id @default(cuid())
+  providerId String
+  provider   ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  startsAt   DateTime
+  endsAt     DateTime
+  reason     String?
+}
+
+model Booking {
+  id                   String          @id @default(cuid())
+  customerId           String
+  customer             CustomerProfile @relation(fields: [customerId], references: [id])
+  providerId           String
+  provider             ProviderProfile @relation(fields: [providerId], references: [id])
+  serviceId            String
+  service              Service         @relation(fields: [serviceId], references: [id])
+  addressId            String
+  address              Address         @relation(fields: [addressId], references: [id])
+  scheduledAt          DateTime
+  status               BookingStatus   @default(REQUESTED)
+  baseAmountPaise      Int
+  commissionPaise      Int
+  providerEarningPaise Int
+  totalAmountPaise     Int
+  notes                String?
+  createdAt            DateTime        @default(now())
+  updatedAt            DateTime        @updatedAt
+
+  events        BookingEvent[]
+  payments      Payment[]
+  ledgerEntries LedgerEntry[]
+  payouts       Payout[]
+  review        Review?
+  dispute       Dispute?
+}
+
+model BookingEvent {
+  id         String         @id @default(cuid())
+  bookingId  String
+  booking    Booking        @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  fromStatus BookingStatus?
+  toStatus   BookingStatus
+  actorId    String?
+  actor      User?          @relation(fields: [actorId], references: [id])
+  reason     String?
+  createdAt  DateTime       @default(now())
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  bookingId         String
+  booking           Booking       @relation(fields: [bookingId], references: [id])
+  razorpayOrderId   String        @unique
+  razorpayPaymentId String?       @unique
+  amountPaise       Int
+  currency          String        @default("INR")
+  status            PaymentStatus @default(CREATED)
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+}
+
+model LedgerEntry {
+  id          String          @id @default(cuid())
+  bookingId   String
+  booking     Booking         @relation(fields: [bookingId], references: [id])
+  entryType   LedgerEntryType
+  amountPaise Int             // Positive for credit, negative for debit
+  description String
+  referenceId String?         // Razorpay payment/transfer/refund ID
+  createdAt   DateTime        @default(now())
+}
+
+model Payout {
+  id                 String          @id @default(cuid())
+  bookingId          String
+  booking            Booking         @relation(fields: [bookingId], references: [id])
+  providerId         String
+  provider           ProviderProfile @relation(fields: [providerId], references: [id])
+  razorpayTransferId String?         @unique
+  amountPaise        Int
+  status             PayoutStatus    @default(PENDING)
+  holdUntil          DateTime?
+  settledAt          DateTime?
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+}
+
+model Review {
+  id          String          @id @default(cuid())
+  bookingId   String          @unique
+  booking     Booking         @relation(fields: [bookingId], references: [id])
+  customerId  String
+  customer    CustomerProfile @relation(fields: [customerId], references: [id])
+  providerId  String
+  provider    ProviderProfile @relation(fields: [providerId], references: [id])
+  rating      Int             // 1 to 5
+  comment     String?
+  isFlagged   Boolean         @default(false)
+  createdAt   DateTime        @default(now())
+}
+
+model Dispute {
+  id          String   @id @default(cuid())
+  bookingId   String   @unique
+  booking     Booking  @relation(fields: [bookingId], references: [id])
+  raisedBy    String   // CUSTOMER or PROVIDER
+  reason      String
+  status      String   @default("OPEN")
+  resolution  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model CommissionRule {
+  id            String    @id @default(cuid())
+  categoryId    String
+  category      Category  @relation(fields: [categoryId], references: [id])
+  percentage    Float     // e.g., 15.0 for 15%
+  effectiveFrom DateTime  @default(now())
+  effectiveTo   DateTime?
+  createdAt     DateTime  @default(now())
+}
