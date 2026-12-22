@@ -190,6 +190,16 @@ async function main() {
     }
   }
 
+  await prisma.user.upsert({
+    where: { phone: '+919000000001' },
+    update: { name: 'Ops Admin', role: UserRole.ADMIN },
+    create: {
+      phone: '+919000000001',
+      name: 'Ops Admin',
+      role: UserRole.ADMIN,
+    },
+  });
+
   console.log('Seed completed successfully!');
 }
 

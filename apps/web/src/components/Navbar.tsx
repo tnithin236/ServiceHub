@@ -57,6 +57,9 @@ export function Navbar() {
           <Link href="/provider" style={navLinkStyle}>
             Provider Portal
           </Link>
+          <Link href="/admin" style={navLinkStyle}>
+            Admin
+          </Link>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>

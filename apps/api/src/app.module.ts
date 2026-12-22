@@ -12,6 +12,7 @@ import { PaymentsModule } from './modules/payments/payments.module';
 import { ReviewsModule } from './modules/reviews/reviews.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { AiAssistantModule } from './modules/ai-assistant/ai-assistant.module';
+import { AdminModule } from './modules/admin/admin.module';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { AiAssistantModule } from './modules/ai-assistant/ai-assistant.module';
     PaymentsModule,
     ReviewsModule,
     AiAssistantModule,
+    AdminModule,
   ],
 })
 export class AppModule {}
