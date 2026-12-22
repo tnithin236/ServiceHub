@@ -13,6 +13,7 @@ import { ReviewsModule } from './modules/reviews/reviews.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
 import { AiAssistantModule } from './modules/ai-assistant/ai-assistant.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { WhatsAppModule } from './modules/whatsapp/whatsapp.module';
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { AdminModule } from './modules/admin/admin.module';
     ReviewsModule,
     AiAssistantModule,
     AdminModule,
+    WhatsAppModule,
   ],
 })
 export class AppModule {}

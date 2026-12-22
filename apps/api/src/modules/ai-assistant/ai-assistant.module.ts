@@ -9,5 +9,6 @@ import { AssistantToolsService } from './assistant-tools.service';
   imports: [ProvidersModule, BookingsModule],
   controllers: [AiAssistantController],
   providers: [AiAssistantService, AssistantToolsService],
+  exports: [AiAssistantService],
 })
 export class AiAssistantModule {}
