@@ -48,6 +48,9 @@ export function Navbar() {
           <Link href="/" style={navLinkStyle}>
             Marketplace
           </Link>
+          <Link href="/assistant" style={navLinkStyle}>
+            AI Assistant
+          </Link>
           <Link href="/bookings" style={navLinkStyle}>
             My Bookings
           </Link>
