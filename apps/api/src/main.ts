@@ -1,5 +1,6 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
@@ -20,8 +21,20 @@ async function bootstrap() {
     }),
   );
 
+  const swaggerConfig = new DocumentBuilder()
+    .setTitle('ServiceHub API')
+    .setDescription(
+      'Multi-service booking marketplace API (Auth, PostGIS Search, Bookings State Machine, Razorpay Route Ledger, AI Assistant, WhatsApp, Growth)',
+    )
+    .setVersion('1.0')
+    .addBearerAuth()
+    .build();
+  const document = SwaggerModule.createDocument(app, swaggerConfig);
+  SwaggerModule.setup('api/docs', app, document);
+
   const port = process.env.PORT ?? 4000;
   await app.listen(port);
   console.log(`ServiceHub API running on http://localhost:${port}/api`);
+  console.log(`Swagger docs available at http://localhost:${port}/api/docs`);
 }
 bootstrap();
