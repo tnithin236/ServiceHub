@@ -355,4 +355,115 @@ export class PaymentsService {
       ledgerEntries: booking.ledgerEntries,
     };
   }
+
+  async settleBooking(bookingId: string, actorId: string) {
+    const booking = await this.prisma.booking.findUnique({
+      where: { id: bookingId },
+      include: { payouts: true },
+    });
+
+    if (!booking) {
+      throw new NotFoundException('Booking not found');
+    }
+
+    if (booking.status !== BookingStatus.COMPLETED) {
+      throw new BadRequestException(
+        `Only COMPLETED bookings can be settled (current: ${booking.status})`,
+      );
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.booking.update({
+        where: { id: booking.id },
+        data: { status: BookingStatus.SETTLED },
+      });
+
+      await tx.bookingEvent.create({
+        data: {
+          bookingId: booking.id,
+          fromStatus: BookingStatus.COMPLETED,
+          toStatus: BookingStatus.SETTLED,
+          actorId,
+          reason: 'Provider payout settled',
+        },
+      });
+
+      const settledAt = new Date();
+      await tx.payout.updateMany({
+        where: { bookingId: booking.id, status: PayoutStatus.ON_HOLD },
+        data: { status: PayoutStatus.SETTLED, settledAt },
+      });
+
+      await tx.ledgerEntry.create({
+        data: {
+          bookingId: booking.id,
+          entryType: LedgerEntryType.PAYOUT,
+          amountPaise: -booking.providerEarningPaise,
+          description: 'Provider payout released from hold',
+        },
+      });
+
+      return {
+        status: 'settled',
+        bookingId: booking.id,
+        settledAmountPaise: booking.providerEarningPaise,
+        settledAt,
+      };
+    });
+  }
+
+  async runDailyReconciliation() {
+    const capturedPayments = await this.prisma.payment.findMany({
+      where: { status: PaymentStatus.CAPTURED },
+      include: {
+        booking: {
+          include: {
+            ledgerEntries: true,
+            payouts: true,
+          },
+        },
+      },
+    });
+
+    const mismatches: Array<{
+      bookingId: string;
+      razorpayOrderId: string;
+      reason: string;
+    }> = [];
+
+    for (const p of capturedPayments) {
+      const entries = p.booking.ledgerEntries;
+      const customerSum = entries
+        .filter((e) => e.entryType === LedgerEntryType.CUSTOMER_PAYMENT)
+        .reduce((acc, e) => acc + e.amountPaise, 0);
+      const commissionSum = entries
+        .filter((e) => e.entryType === LedgerEntryType.COMMISSION)
+        .reduce((acc, e) => acc + e.amountPaise, 0);
+      const earningSum = entries
+        .filter((e) => e.entryType === LedgerEntryType.PROVIDER_EARNING)
+        .reduce((acc, e) => acc + e.amountPaise, 0);
+
+      if (customerSum !== p.amountPaise) {
+        mismatches.push({
+          bookingId: p.bookingId,
+          razorpayOrderId: p.razorpayOrderId,
+          reason: `Payment (${p.amountPaise}) != Ledger CUSTOMER_PAYMENT (${customerSum})`,
+        });
+      } else if (commissionSum + earningSum !== customerSum) {
+        mismatches.push({
+          bookingId: p.bookingId,
+          razorpayOrderId: p.razorpayOrderId,
+          reason: `Split mismatch: commission (${commissionSum}) + earning (${earningSum}) != ${customerSum}`,
+        });
+      }
+    }
+
+    return {
+      runAt: new Date().toISOString(),
+      checkedPayments: capturedPayments.length,
+      matchedCount: capturedPayments.length - mismatches.length,
+      mismatchCount: mismatches.length,
+      mismatches,
+    };
+  }
 }

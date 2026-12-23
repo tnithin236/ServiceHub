@@ -66,4 +66,21 @@ export class PaymentsController {
       user.role,
     );
   }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPPORT)
+  @Post('bookings/:bookingId/settle')
+  settleBooking(
+    @Param('bookingId') bookingId: string,
+    @CurrentUser() actor: JwtPayload,
+  ) {
+    return this.paymentsService.settleBooking(bookingId, actor.sub);
+  }
+
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPPORT)
+  @Get('reconciliation')
+  runDailyReconciliation() {
+    return this.paymentsService.runDailyReconciliation();
+  }
 }
