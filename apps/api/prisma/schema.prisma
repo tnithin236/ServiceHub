@@ -137,6 +137,8 @@ model ProviderProfile {
   bookings         Booking[]
   payouts          Payout[]
   reviews          Review[]
+  subscriptions    Subscription[]
+  featuredListings FeaturedListing[]
 }
 
 model VerificationDocument {
@@ -224,6 +226,8 @@ model Booking {
   scheduledAt          DateTime
   status               BookingStatus   @default(REQUESTED)
   baseAmountPaise      Int
+  discountPaise        Int             @default(0)
+  promoCode            String?
   commissionPaise      Int
   providerEarningPaise Int
   totalAmountPaise     Int
@@ -373,4 +377,45 @@ model AssistantMessage {
   createdAt      DateTime              @default(now())
 
   @@index([conversationId, createdAt])
+}
+
+model Subscription {
+  id                String          @id @default(cuid())
+  providerId        String
+  provider          ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  plan              String          // BASIC, PRO, GROWTH
+  commissionPct     Float
+  monthlyPricePaise Int
+  startsAt          DateTime        @default(now())
+  endsAt            DateTime
+  isActive          Boolean         @default(true)
+  createdAt         DateTime        @default(now())
+
+  @@index([providerId, isActive])
+}
+
+model FeaturedListing {
+  id         String          @id @default(cuid())
+  providerId String
+  provider   ProviderProfile @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  boostScore Int             @default(100)
+  startsAt   DateTime        @default(now())
+  endsAt     DateTime
+  isActive   Boolean         @default(true)
+  createdAt  DateTime        @default(now())
+
+  @@index([providerId, isActive])
+}
+
+model PromoCode {
+  id               String   @id @default(cuid())
+  code             String   @unique
+  discountPct      Float
+  maxDiscountPaise Int
+  minOrderPaise    Int      @default(0)
+  usageLimit       Int      @default(100)
+  usedCount        Int      @default(0)
+  expiresAt        DateTime
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
 }

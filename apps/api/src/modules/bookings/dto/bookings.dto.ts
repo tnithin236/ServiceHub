@@ -17,6 +17,10 @@ export class CreateBookingDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @IsOptional()
+  @IsString()
+  promoCode?: string;
 }
 
 export class TransitionBookingDto {

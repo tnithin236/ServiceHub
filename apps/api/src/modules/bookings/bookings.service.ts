@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { BookingStatus, UserRole, VerificationStatus } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { GrowthService } from '../growth/growth.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { assertCanTransition } from './booking-state-machine';
 import { CreateBookingDto, TransitionBookingDto } from './dto/bookings.dto';
@@ -17,6 +18,7 @@ export class BookingsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    private readonly growthService: GrowthService,
   ) {}
 
   async createBooking(userId: string, dto: CreateBookingDto) {
@@ -65,18 +67,50 @@ export class BookingsService {
       throw new BadRequestException('scheduledAt must be in the future');
     }
 
+    const activeSubscription = await this.prisma.subscription.findFirst({
+      where: {
+        providerId: dto.providerId,
+        isActive: true,
+        endsAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
     const commissionRule = await this.prisma.commissionRule.findFirst({
       where: { categoryId: providerService.service.categoryId },
       orderBy: { effectiveFrom: 'desc' },
     });
 
-    const commissionPct = commissionRule?.percentage ?? DEFAULT_COMMISSION_PCT;
+    const commissionPct =
+      activeSubscription?.commissionPct ??
+      commissionRule?.percentage ??
+      DEFAULT_COMMISSION_PCT;
+
     const baseAmountPaise = providerService.pricePaise;
+    let discountPaise = 0;
+    let appliedPromoCode: string | null = null;
+
+    if (dto.promoCode) {
+      const promoResult = await this.growthService.validatePromoCode({
+        code: dto.promoCode,
+        baseAmountPaise,
+      });
+      discountPaise = promoResult.discountPaise;
+      appliedPromoCode = promoResult.code;
+    }
+
     const commissionPaise = Math.round((baseAmountPaise * commissionPct) / 100);
     const providerEarningPaise = baseAmountPaise - commissionPaise;
-    const totalAmountPaise = baseAmountPaise;
+    const totalAmountPaise = Math.max(0, baseAmountPaise - discountPaise);
 
     return this.prisma.$transaction(async (tx) => {
+      if (appliedPromoCode) {
+        await tx.promoCode.update({
+          where: { code: appliedPromoCode },
+          data: { usedCount: { increment: 1 } },
+        });
+      }
+
       const booking = await tx.booking.create({
         data: {
           customerId: customer.id,
@@ -86,6 +120,8 @@ export class BookingsService {
           scheduledAt: scheduledDate,
           status: BookingStatus.REQUESTED,
           baseAmountPaise,
+          discountPaise,
+          promoCode: appliedPromoCode,
           commissionPaise,
           providerEarningPaise,
           totalAmountPaise,

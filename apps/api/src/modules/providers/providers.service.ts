@@ -21,6 +21,7 @@ export interface ProviderSearchResult {
   distanceMeters: number;
   minPricePaise: number;
   serviceCount: number;
+  isFeatured: boolean;
 }
 
 @Injectable()
@@ -203,11 +204,16 @@ export class ProvidersService {
           )
         )::int AS "distanceMeters",
         MIN(ps."pricePaise")::int AS "minPricePaise",
-        COUNT(DISTINCT ps.id)::int AS "serviceCount"
+        COUNT(DISTINCT ps.id)::int AS "serviceCount",
+        BOOL_OR(fl.id IS NOT NULL) AS "isFeatured"
       FROM "ProviderProfile" pp
       JOIN "ProviderService" ps ON ps."providerId" = pp.id AND ps."isAvailable" = true
       JOIN "Service" s ON s.id = ps."serviceId" AND s."isActive" = true
       JOIN "Category" c ON c.id = s."categoryId" AND c."isActive" = true
+      LEFT JOIN "FeaturedListing" fl
+        ON fl."providerId" = pp.id
+        AND fl."isActive" = true
+        AND fl."endsAt" > NOW()
       WHERE pp."verificationStatus" = 'VERIFIED'
         AND pp.latitude IS NOT NULL
         AND pp.longitude IS NOT NULL
@@ -220,7 +226,7 @@ export class ProvidersService {
         ${maxPriceFilter}
         ${minRatingFilter}
       GROUP BY pp.id
-      ORDER BY pp."ratingAvg" DESC, "distanceMeters" ASC
+      ORDER BY "isFeatured" DESC, pp."ratingAvg" DESC, "distanceMeters" ASC
       LIMIT 25
     `;
 

@@ -14,6 +14,7 @@ import { NotificationsModule } from './modules/notifications/notifications.modul
 import { AiAssistantModule } from './modules/ai-assistant/ai-assistant.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { WhatsAppModule } from './modules/whatsapp/whatsapp.module';
+import { GrowthModule } from './modules/growth/growth.module';
 
 @Module({
   imports: [
@@ -44,6 +45,7 @@ import { WhatsAppModule } from './modules/whatsapp/whatsapp.module';
     AiAssistantModule,
     AdminModule,
     WhatsAppModule,
+    GrowthModule,
   ],
 })
 export class AppModule {}
