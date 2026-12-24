@@ -37,6 +37,7 @@ export interface ProviderSearchResult {
   distanceMeters: number;
   minPricePaise: number;
   serviceCount: number;
+  isFeatured?: boolean;
 }
 
 export interface AddressItem {
