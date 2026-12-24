@@ -128,7 +128,77 @@ async function main() {
       serviceNames: [
         'Tap / Mixer Repair & Replacement',
         'Pipe Leakage Fix',
+        'Washbasin / Sink Unclogging',
         'Split AC Foam-Jet Service',
+      ],
+    },
+    {
+      phone: '+919900778899',
+      name: 'Lakshmi Devi',
+      businessName: 'Sparkle Home Care',
+      bio: 'Eco-friendly deep cleaning for bathrooms, kitchens, and 2BHK homes.',
+      city: 'Bengaluru',
+      latitude: 12.9121,
+      longitude: 77.6446, // HSR Layout
+      serviceRadiusKm: 15,
+      ratingAvg: 4.9,
+      ratingCount: 64,
+      isFeatured: true,
+      serviceNames: [
+        'Bathroom Deep Cleaning',
+        'Kitchen Deep Cleaning',
+        '2BHK Full Home Deep Clean',
+      ],
+    },
+    {
+      phone: '+919900223344',
+      name: 'Arun Verma',
+      businessName: 'CoolBreeze AC Experts',
+      bio: 'Certified split & window AC servicing, gas refill, and washing machine repair.',
+      city: 'Bengaluru',
+      latitude: 12.9308,
+      longitude: 77.5838, // Jayanagar
+      serviceRadiusKm: 12,
+      ratingAvg: 4.8,
+      ratingCount: 51,
+      serviceNames: [
+        'Split AC Foam-Jet Service',
+        'AC Gas Refill & Checkup',
+        'Washing Machine Checkup',
+      ],
+    },
+    {
+      phone: '+919900334455',
+      name: 'Manoj Nair',
+      businessName: 'VoltCraft Home Services',
+      bio: 'Licensed residential wiring, MCB, switchboard, and fan installation.',
+      city: 'Bengaluru',
+      latitude: 13.0031,
+      longitude: 77.5643, // Malleshwaram
+      serviceRadiusKm: 12,
+      ratingAvg: 4.7,
+      ratingCount: 33,
+      serviceNames: [
+        'Ceiling Fan Repair / Installation',
+        'Switchboard & Socket Repair',
+        'MCB / Fuse Inspection',
+      ],
+    },
+    {
+      phone: '+919900556677',
+      name: 'Karthik Reddy',
+      businessName: 'AquaFix Plumbers',
+      bio: '24/7 emergency leak repair, tap replacement, and drain unclogging.',
+      city: 'Bengaluru',
+      latitude: 12.9817,
+      longitude: 77.6285, // Ulsoor
+      serviceRadiusKm: 10,
+      ratingAvg: 4.5,
+      ratingCount: 19,
+      serviceNames: [
+        'Tap / Mixer Repair & Replacement',
+        'Pipe Leakage Fix',
+        'Washbasin / Sink Unclogging',
       ],
     },
   ];
@@ -188,7 +258,86 @@ async function main() {
         },
       });
     }
+
+    if ((p as { isFeatured?: boolean }).isFeatured) {
+      const existingFeatured = await prisma.featuredListing.findFirst({
+        where: { providerId: profile.id, isActive: true },
+      });
+      if (!existingFeatured) {
+        await prisma.featuredListing.create({
+          data: {
+            providerId: profile.id,
+            boostScore: 100,
+            endsAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+          },
+        });
+      }
+    }
   }
+
+  // Seed 2 pending providers for the Admin Verification Queue
+  const pendingProvidersData = [
+    {
+      phone: '+919900889900',
+      name: 'Vikram Singh',
+      businessName: 'RapidSpark Electricals',
+      city: 'Bengaluru',
+    },
+    {
+      phone: '+919900990011',
+      name: 'Deepa Sharma',
+      businessName: 'PureShine Home Cleaners',
+      city: 'Bengaluru',
+    },
+  ];
+
+  for (const pp of pendingProvidersData) {
+    const u = await prisma.user.upsert({
+      where: { phone: pp.phone },
+      update: { name: pp.name, role: UserRole.PROVIDER },
+      create: { phone: pp.phone, name: pp.name, role: UserRole.PROVIDER },
+    });
+
+    const prof = await prisma.providerProfile.upsert({
+      where: { userId: u.id },
+      update: {},
+      create: {
+        userId: u.id,
+        businessName: pp.businessName,
+        city: pp.city,
+        latitude: 12.9716,
+        longitude: 77.5946,
+        serviceRadiusKm: 10,
+        verificationStatus: VerificationStatus.PENDING,
+      },
+    });
+
+    const docCount = await prisma.verificationDocument.count({
+      where: { providerId: prof.id },
+    });
+    if (docCount === 0) {
+      await prisma.verificationDocument.createMany({
+        data: [
+          { providerId: prof.id, docType: 'AADHAAR', fileUrl: 'https://example.com/aadhaar.pdf' },
+          { providerId: prof.id, docType: 'TRADE_LICENSE', fileUrl: 'https://example.com/license.pdf' },
+        ],
+      });
+    }
+  }
+
+  // Seed WELCOME10 promo code so checkout promo validation works out of the box
+  await prisma.promoCode.upsert({
+    where: { code: 'WELCOME10' },
+    update: { isActive: true },
+    create: {
+      code: 'WELCOME10',
+      discountPct: 10,
+      maxDiscountPaise: 20000,
+      minOrderPaise: 10000,
+      usageLimit: 1000,
+      expiresAt: new Date('2027-12-31T23:59:59Z'),
+    },
+  });
 
   await prisma.user.upsert({
     where: { phone: '+919000000001' },
