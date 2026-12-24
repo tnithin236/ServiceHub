@@ -122,6 +122,7 @@ export default function ServiceHub() {
   const [search,setSearch] = useState("");
   const [showSearchMenu, setShowSearchMenu] = useState(false);
   const [showNotifMenu, setShowNotifMenu] = useState(false);
+  const [showUserMenu, setShowUserMenu] = useState(false);
   const [notifications, setNotifications] = useState([
     { id: "n1", title: "Welcome to ServiceHub", detail: "Sign in with OTP (+919876543210) to create live bookings.", unread: true, targetScreen: "login" },
     { id: "n2", title: "PostGIS Geo-Search Active", detail: "Showing verified Bengaluru providers near MG Road.", unread: true, targetScreen: "providers" },
@@ -182,7 +183,7 @@ export default function ServiceHub() {
   const [commission,setCommission] = useState("15");
 
   const notify = (message:string) => { setToast(message); window.setTimeout(()=>setToast(""),3200); };
-  const go = (id:string) => { setScreen(id); setSidebarOpen(false); setShowSearchMenu(false); setShowNotifMenu(false); };
+  const go = (id:string) => { setScreen(id); setSidebarOpen(false); setShowSearchMenu(false); setShowNotifMenu(false); setShowUserMenu(false); };
 
   // Cmd+K / Ctrl+K shortcut for global search
   useEffect(() => {
@@ -560,11 +561,42 @@ export default function ServiceHub() {
         )}
       </div>
 
-      <button className="user-chip" style={{border:0,background:"transparent",textAlign:"left"}} onClick={()=>go(authUser?"profile":"login")}>
-        <Avatar name={displayName} color="blue"/>
-        <div><b>{displayName}</b><small>{authUser ? authUser.role : "Not signed in"}</small></div>
-        <ChevronDown size={14}/>
-      </button>
+      <div className="dropdown-anchor">
+        <button className="user-chip" style={{border:0,background:"transparent",textAlign:"left",cursor:"pointer"}} onClick={()=>{setShowUserMenu(!showUserMenu); setShowNotifMenu(false); setShowSearchMenu(false);}}>
+          <Avatar name={displayName} color="blue"/>
+          <div><b>{displayName}</b><small>{authUser ? authUser.role : "Not signed in"}</small></div>
+          <ChevronDown size={14}/>
+        </button>
+        {showUserMenu && (
+          <div className="popover">
+            <div className="popover-head">
+              <span>{authUser ? authUser.phone : "Account"}</span>
+              <button className="text-link" onClick={()=>setShowUserMenu(false)}>Close</button>
+            </div>
+            {!authUser ? (
+              <button className="popover-item" onClick={()=>{setRole("Customer"); go("login");}}>
+                <b>Sign in with OTP</b>
+                <small>Customer, Provider, or Admin</small>
+              </button>
+            ) : (
+              <>
+                <button className="popover-item" onClick={()=>{setRole("Customer"); go("profile");}}>
+                  <b>Profile &amp; settings</b>
+                  <small>Manage details &amp; addresses</small>
+                </button>
+                <button className="popover-item" onClick={()=>{setRole("Customer"); go("my-bookings");}}>
+                  <b>My bookings</b>
+                  <small>View active &amp; past bookings</small>
+                </button>
+                <button className="popover-item" onClick={()=>{setShowUserMenu(false); handleSignOut();}}>
+                  <b>Sign out</b>
+                  <small>Clear session tokens</small>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
     </div>
   </header>;
 
