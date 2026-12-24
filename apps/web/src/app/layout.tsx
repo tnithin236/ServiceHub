@@ -1,24 +1,11 @@
-import type { Metadata } from 'next';
-import { Navbar } from '@/components/Navbar';
-import './globals.css';
+import type { Metadata } from "next";
+import "./globals.css";
 
 export const metadata: Metadata = {
-  title: 'ServiceHub — Local Home & Personal Services',
-  description:
-    'A multi-service booking marketplace connecting customers with verified local professionals.',
+  title: "ServiceHub — Services, simplified",
+  description: "A premium multi-service booking marketplace UI",
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
-  return (
-    <html lang="en">
-      <body>
-        <Navbar />
-        {children}
-      </body>
-    </html>
-  );
+export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  return <html lang="en"><body>{children}</body></html>;
 }
