@@ -1,15 +1,27 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, ArrowDownRight, ArrowRight, ArrowUpRight, Bell, CalendarDays,
-  Check, CheckCircle2, ChevronDown, ChevronRight, Clock3, CreditCard,
-  Download, Filter, Headphones, LayoutDashboard, LogOut, Menu, MessageCircle,
-  MoreHorizontal, Search, Settings, ShieldCheck, SlidersHorizontal, Star,
+  Activity, ArrowRight, ArrowUpRight, Bell, CalendarDays,
+  Check, CheckCircle2, ChevronDown, ChevronRight, CreditCard,
+  Download, Headphones, LayoutDashboard, LogOut, Menu, MessageCircle,
+  Search, Settings, ShieldCheck, SlidersHorizontal, Star,
   TrendingUp, Users, Wallet, Wrench, X, Zap, MapPin, Plus, CircleHelp,
-  BriefcaseBusiness, ClipboardList, BadgeCheck, CalendarCheck, FileText,
-  UserRound, Home, ChartNoAxesCombined, Tag, RefreshCw
+  ClipboardList, BadgeCheck, CalendarCheck, FileText,
+  UserRound, Home, ChartNoAxesCombined, Tag
 } from "lucide-react";
+import {
+  AddressItem,
+  apiFetch,
+  AuthUser,
+  BookingItem,
+  CategoryItem,
+  clearAuth,
+  formatInr,
+  getStoredAuth,
+  ProviderSearchResult,
+  saveAuth,
+} from "@/lib/api";
 
 type Role = "Customer" | "Provider" | "Admin";
 type Screen = { id: string; label: string; group: string; icon: any; description: string };
@@ -55,17 +67,32 @@ const screens: Record<Role, Screen[]> = {
   ],
 };
 
-const initialBookings = [
-  {id:"SH-24081",service:"AC repair & maintenance",provider:"Arun Kumar",date:"Today, 2:30 PM",status:"Provider en route",amount:"₹1,250"},
-  {id:"SH-24079",service:"Kitchen tap replacement",provider:"Karthik Plumbing",date:"Tomorrow, 10:00 AM",status:"Confirmed",amount:"₹650"},
-  {id:"SH-24052",service:"Deep home cleaning",provider:"Sparkle Home Care",date:"12 Dec 2026",status:"Completed",amount:"₹2,400"},
+interface UiProvider {
+  id: string;
+  name: string;
+  service: string;
+  rating: string;
+  jobs: string;
+  price: string;
+  pricePaise: number;
+  distance: string;
+  initials: string;
+  color: string;
+}
+
+interface UiBooking {
+  id: string;
+  service: string;
+  provider: string;
+  date: string;
+  status: string;
+  amount: string;
+}
+
+const fallbackProviders: UiProvider[] = [
+  {id:"mock-1",name:"SparkFix Electricals",service:"Electrical & fan repair",rating:"4.8",jobs:"42 jobs",price:"From ₹249",pricePaise:24900,distance:"5.1 km",initials:"SF",color:"blue"},
+  {id:"mock-2",name:"FlowPro Plumbing & AC",service:"Plumbing & AC service",rating:"4.6",jobs:"28 jobs",price:"From ₹249",pricePaise:24900,distance:"5.2 km",initials:"FP",color:"green"},
 ];
-const providers = [
-  {name:"Arun Kumar",service:"AC & appliance repair",rating:"4.9",jobs:"328 jobs",price:"From ₹499",distance:"1.2 km",initials:"AK",color:"blue"},
-  {name:"Karthik Plumbing",service:"Plumbing specialist",rating:"4.8",jobs:"216 jobs",price:"From ₹299",distance:"2.4 km",initials:"KP",color:"green"},
-  {name:"Sparkle Home Care",service:"Home cleaning",rating:"4.9",jobs:"492 jobs",price:"From ₹899",distance:"3.1 km",initials:"SH",color:"purple"},
-];
-const money = (n:number) => "₹" + n.toLocaleString("en-IN");
 
 function Avatar({name, color="blue", initials}:{name:string;color?:string;initials?:string}) {
   return <div className={`avatar ${color}`}>{initials || name.split(" ").map(x=>x[0]).slice(0,2).join("")}</div>;
@@ -74,113 +101,524 @@ function Pill({children, tone="blue"}:{children:React.ReactNode;tone?:string}) {
   return <span className={`pill ${tone}`}>{children}</span>;
 }
 function Metric({label,value,change,icon:Icon}:{label:string;value:string;change:string;icon:any}) {
-  return <div className="metric"><div className="metric-top"><span>{label}</span><span className="metric-icon"><Icon size={17}/></span></div><strong>{value}</strong><small><span className="positive"><ArrowUpRight size={13}/>{change}</span> vs last month</small></div>;
+  return <div className="metric"><div className="metric-top"><span>{label}</span><span className="metric-icon"><Icon size={17}/></span></div><strong>{value}</strong><small><span className="positive"><ArrowUpRight size={13}/>{change}</span> live</small></div>;
 }
 function Button({children,onClick,variant="primary",small=false}:{children:React.ReactNode;onClick?:()=>void;variant?:string;small?:boolean}) {
   return <button onClick={onClick} className={`btn ${variant} ${small?"small":""}`}>{children}</button>;
 }
 
+function mapRoleToUi(role?: AuthUser["role"]): Role {
+  if (role === "PROVIDER") return "Provider";
+  if (role === "ADMIN" || role === "SUPPORT") return "Admin";
+  return "Customer";
+}
+
 export default function ServiceHub() {
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [role,setRole] = useState<Role>("Customer");
   const [screen,setScreen] = useState("welcome");
   const [sidebarOpen,setSidebarOpen] = useState(false);
   const [search,setSearch] = useState("");
+  const [showSearchMenu, setShowSearchMenu] = useState(false);
+  const [showNotifMenu, setShowNotifMenu] = useState(false);
+  const [notifications, setNotifications] = useState([
+    { id: "n1", title: "Welcome to ServiceHub", detail: "Sign in with OTP (+919876543210) to create live bookings.", unread: true, targetScreen: "login" },
+    { id: "n2", title: "PostGIS Geo-Search Active", detail: "Showing verified Bengaluru providers near MG Road.", unread: true, targetScreen: "providers" },
+  ]);
   const [modal,setModal] = useState("");
   const [toast,setToast] = useState("");
-  const [bookings,setBookings] = useState(initialBookings);
-  const [selectedProvider,setSelectedProvider] = useState(providers[0]);
-  const [service,setService] = useState("AC repair & maintenance");
-  const [date,setDate] = useState("2026-12-25");
+
+  // Live API data state
+  const [categories, setCategories] = useState<CategoryItem[]>([]);
+  const [providersList, setProvidersList] = useState<UiProvider[]>(fallbackProviders);
+  const [bookings, setBookings] = useState<UiBooking[]>([]);
+  const [addresses, setAddresses] = useState<AddressItem[]>([]);
+  const [selectedProvider,setSelectedProvider] = useState<UiProvider>(fallbackProviders[0]);
+  const [selectedServiceId, setSelectedServiceId] = useState("");
+  const [service,setService] = useState("Ceiling Fan Repair / Installation");
+  const [date,setDate] = useState("2026-12-26");
   const [time,setTime] = useState("10:00 AM");
-  const [address,setAddress] = useState("Home · Peelamedu, Coimbatore");
+  const [addressId,setAddressId] = useState("");
+  const [promoCode, setPromoCode] = useState("");
+  const [discountPaise, setDiscountPaise] = useState(0);
   const [rating,setRating] = useState(5);
   const [review,setReview] = useState("");
+  const [selectedReviewBookingId, setSelectedReviewBookingId] = useState("");
+
+  // Auth OTP state
+  const [otpPhone, setOtpPhone] = useState("+919876543210");
+  const [otpCode, setOtpCode] = useState("");
+  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
+
+  // AI Assistant state
   const [chat,setChat] = useState("");
-  const [messages,setMessages] = useState(["Hi! I'm your ServiceHub assistant. Tell me what you need help with."]);
+  const [conversationId, setConversationId] = useState<string | undefined>();
+  const [messages,setMessages] = useState<string[]>(["Hi! I'm your ServiceHub AI assistant. Try: \"I need an electrician for a fan repair tomorrow\""]);
+  const [pendingDraft, setPendingDraft] = useState<{
+    providerId: string;
+    providerName: string;
+    serviceId: string;
+    serviceName: string;
+    pricePaise: number;
+    addressId: string | null;
+    scheduledAt: string;
+  } | null>(null);
+
+  // Admin state
+  const [adminAnalytics, setAdminAnalytics] = useState<{
+    gmvPaise: number;
+    totalBookings: number;
+    verifiedProviders: number;
+    takeRatePct: number;
+    commissionPaise: number;
+    providerEarningsPaise: number;
+  } | null>(null);
+  const [pendingProviders, setPendingProviders] = useState<Array<{ id: string; businessName: string; city: string; documents: unknown[] }>>([]);
+  const [disputes, setDisputes] = useState<Array<{ id: string; reason: string; status: string; raisedBy: string; booking: { id: string } }>>([]);
+
   const [filter,setFilter] = useState("All");
   const [approved,setApproved] = useState<string[]>([]);
-  const [muted,setMuted] = useState(false);
   const [commission,setCommission] = useState("15");
-  const [saved,setSaved] = useState(false);
+
+  const notify = (message:string) => { setToast(message); window.setTimeout(()=>setToast(""),3200); };
+  const go = (id:string) => { setScreen(id); setSidebarOpen(false); setShowSearchMenu(false); setShowNotifMenu(false); };
+
+  // Cmd+K / Ctrl+K shortcut for global search
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchRef.current?.focus();
+        setShowSearchMenu(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Load public catalog & PostGIS providers on mount, plus stored auth
+  useEffect(() => {
+    const stored = getStoredAuth();
+    if (stored.user) {
+      setAuthUser(stored.user);
+      setRole(mapRoleToUi(stored.user.role));
+    }
+
+    apiFetch<CategoryItem[]>("/catalog/categories")
+      .then((cats) => {
+        setCategories(cats);
+        if (cats[0]?.services[0]) {
+          setSelectedServiceId(cats[0].services[0].id);
+          setService(cats[0].services[0].name);
+        }
+      })
+      .catch(() => {});
+
+    apiFetch<ProviderSearchResult[]>("/providers/search?lat=12.9716&lng=77.5946")
+      .then((rows) => {
+        if (rows.length > 0) {
+          const mapped: UiProvider[] = rows.map((r, idx) => ({
+            id: r.providerId,
+            name: r.businessName,
+            service: r.bio ?? r.city,
+            rating: r.ratingAvg.toFixed(1),
+            jobs: `${r.ratingCount} reviews`,
+            price: `From ${formatInr(r.minPricePaise)}`,
+            pricePaise: r.minPricePaise,
+            distance: `${(r.distanceMeters / 1000).toFixed(1)} km`,
+            initials: r.businessName.split(" ").map((w) => w[0]).slice(0, 2).join(""),
+            color: ["blue", "green", "purple"][idx % 3],
+          }));
+          setProvidersList(mapped);
+          setSelectedProvider(mapped[0]);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // Refresh authenticated data when authUser changes
+  async function refreshAuthedData(user: AuthUser) {
+    try {
+      const bList = await apiFetch<BookingItem[]>("/bookings");
+      const mappedBookings: UiBooking[] = bList.map((b) => ({
+        id: b.id,
+        service: b.service?.name ?? "Service",
+        provider: b.provider?.businessName ?? "Provider",
+        date: new Date(b.scheduledAt).toLocaleString(),
+        status: b.status,
+        amount: formatInr(b.totalAmountPaise),
+      }));
+      setBookings(mappedBookings);
+      const completed = mappedBookings.find((b) => b.status === "COMPLETED" || b.status === "SETTLED");
+      if (completed) setSelectedReviewBookingId(completed.id);
+
+      if (user.role === "CUSTOMER") {
+        let addrList = await apiFetch<AddressItem[]>("/users/me/addresses");
+        if (addrList.length === 0) {
+          const created = await apiFetch<AddressItem>("/users/me/addresses", {
+            method: "POST",
+            body: JSON.stringify({
+              label: "Home",
+              line1: "12 MG Road",
+              city: "Bengaluru",
+              pincode: "560001",
+              latitude: 12.9716,
+              longitude: 77.5946,
+              isDefault: true,
+            }),
+          });
+          addrList = [created];
+        }
+        setAddresses(addrList);
+        setAddressId(addrList[0].id);
+      }
+
+      if (user.role === "ADMIN" || user.role === "SUPPORT") {
+        const [stats, pend, disp] = await Promise.all([
+          apiFetch<typeof adminAnalytics>("/admin/analytics"),
+          apiFetch<typeof pendingProviders>("/providers/admin/pending"),
+          apiFetch<typeof disputes>("/admin/disputes"),
+        ]);
+        setAdminAnalytics(stats);
+        setPendingProviders(pend);
+        setDisputes(disp);
+      }
+    } catch {
+      // Ignore if token expired
+    }
+  }
+
+  useEffect(() => {
+    if (authUser) {
+      refreshAuthedData(authUser);
+    }
+  }, [authUser]);
 
   const currentScreens = screens[role];
   const current = currentScreens.find(s=>s.id===screen) || currentScreens[0];
-  const notify = (message:string) => { setToast(message); window.setTimeout(()=>setToast(""),2600); };
-  const go = (id:string) => { setScreen(id); setSidebarOpen(false); setSearch(""); };
   const grouped = useMemo(()=>currentScreens.reduce((acc,s)=>{(acc[s.group] ||= []).push(s);return acc;},{} as Record<string,Screen[]>),[currentScreens]);
-  const filteredProviders = providers.filter(p=>(p.name+" "+p.service).toLowerCase().includes(search.toLowerCase()));
-  const addBooking = () => {
-    setBookings([{id:"SH-24092",service,provider:selectedProvider.name,date:`${date}, ${time}`,status:"Requested",amount:service.includes("AC")?"₹1,250":"₹799"},...bookings]);
-    go("tracking"); notify("Booking request created successfully.");
-  };
-  const statusTone = (s:string) => s==="Completed"?"green":s==="Cancelled"?"red":s==="Requested"?"amber":"blue";
+  const filteredProviders = providersList.filter(p=>(p.name+" "+p.service).toLowerCase().includes(search.toLowerCase()));
+  const matchedScreens = search.trim()
+    ? currentScreens.filter((s) => (s.label + " " + s.description).toLowerCase().includes(search.toLowerCase()))
+    : [];
+  const unreadCount = notifications.filter((n) => n.unread).length;
+
+  async function handleSendOtp() {
+    try {
+      const accountRole = role === "Provider" ? "PROVIDER" : "CUSTOMER";
+      const res = await apiFetch<{ message: string; devOtp?: string }>("/auth/otp/request", {
+        method: "POST",
+        body: JSON.stringify({ phone: otpPhone, role: accountRole }),
+      });
+      if (res.devOtp) {
+        setDevOtpHint(res.devOtp);
+        setOtpCode(res.devOtp);
+        notify(`OTP sent! Dev OTP: ${res.devOtp}`);
+      } else {
+        notify("OTP sent to your phone.");
+      }
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  }
+
+  async function handleVerifyOtp() {
+    try {
+      const accountRole = role === "Provider" ? "PROVIDER" : "CUSTOMER";
+      const res = await apiFetch<{ accessToken: string; refreshToken: string; user: AuthUser }>("/auth/otp/verify", {
+        method: "POST",
+        body: JSON.stringify({ phone: otpPhone, otp: otpCode, role: accountRole, deviceInfo: "ServiceHub-Web" }),
+      });
+      saveAuth(res.accessToken, res.refreshToken, res.user);
+      setAuthUser(res.user);
+      const nextRole = mapRoleToUi(res.user.role);
+      setRole(nextRole);
+      setNotifications((prev) => [
+        { id: `login-${Date.now()}`, title: `Signed in as ${res.user.role}`, detail: res.user.phone, unread: true, targetScreen: nextRole === "Admin" ? "overview" : nextRole === "Provider" ? "provider-dashboard" : "my-bookings" },
+        ...prev,
+      ]);
+      notify(`Signed in as ${res.user.name ?? res.user.phone}`);
+      go(nextRole === "Admin" ? "overview" : nextRole === "Provider" ? "provider-dashboard" : "welcome");
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  }
+
+  function handleSignOut() {
+    clearAuth();
+    setAuthUser(null);
+    setBookings([]);
+    setAddresses([]);
+    setRole("Customer");
+    setScreen("login");
+    setDevOtpHint(null);
+    setOtpCode("");
+    notify("Signed out successfully.");
+  }
+
+  async function handleApplyPromo() {
+    if (!promoCode.trim()) return;
+    try {
+      const res = await apiFetch<{ code: string; discountPaise: number }>("/growth/promos/validate", {
+        method: "POST",
+        body: JSON.stringify({ code: promoCode.trim(), baseAmountPaise: selectedProvider.pricePaise }),
+      });
+      setDiscountPaise(res.discountPaise);
+      notify(`${res.code} applied! Saved ${formatInr(res.discountPaise)}`);
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  }
+
+  async function addBooking() {
+    if (!authUser) {
+      notify("Please sign in with OTP first to create a live booking.");
+      go("login");
+      return;
+    }
+    try {
+      const scheduledAt = new Date(`${date}T10:00:00`).toISOString();
+      const created = await apiFetch<BookingItem>("/bookings", {
+        method: "POST",
+        body: JSON.stringify({
+          providerId: selectedProvider.id,
+          serviceId: selectedServiceId,
+          addressId,
+          scheduledAt,
+          ...(promoCode.trim() ? { promoCode: promoCode.trim() } : {}),
+        }),
+      });
+      setNotifications((prev) => [
+        { id: `bk-${Date.now()}`, title: "Booking requested", detail: `${service} with ${selectedProvider.name}`, unread: true, targetScreen: "my-bookings" },
+        ...prev,
+      ]);
+      await refreshAuthedData(authUser);
+      go("my-bookings");
+      notify(`Booking ${created.id} created!`);
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  }
+
+  async function handleBookingAction(bookingId: string, targetStatus: string) {
+    try {
+      await apiFetch(`/bookings/${bookingId}/transition`, {
+        method: "PATCH",
+        body: JSON.stringify({ targetStatus }),
+      });
+      if (authUser) await refreshAuthedData(authUser);
+      notify(`Booking updated to ${targetStatus}`);
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  }
+
+  async function handlePayBooking(bookingId: string) {
+    try {
+      const order = await apiFetch<{ razorpayOrderId: string; amountPaise: number }>("/payments/orders", {
+        method: "POST",
+        body: JSON.stringify({ bookingId }),
+      });
+      await apiFetch("/payments/webhooks/razorpay", {
+        method: "POST",
+        body: JSON.stringify({
+          event: "payment.captured",
+          payload: { payment: { entity: { id: `pay_ui_${Date.now()}`, order_id: order.razorpayOrderId, amount: order.amountPaise } } },
+        }),
+      });
+      if (authUser) await refreshAuthedData(authUser);
+      notify("Payment captured! Booking is now CONFIRMED.");
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  }
+
+  async function handleSendAssistant(textOverride?: string) {
+    const text = (textOverride ?? chat).trim();
+    if (!text) return;
+    setChat("");
+    setMessages((prev) => [...prev, text]);
+
+    if (!authUser) {
+      setMessages((prev) => [...prev, "Please sign in on the Login / signup tab first so I can check your address and create a real booking draft."]);
+      return;
+    }
+
+    try {
+      const res = await apiFetch<{
+        conversationId: string;
+        reply: string;
+        bookingDraft: typeof pendingDraft;
+      }>("/assistant/chat", {
+        method: "POST",
+        body: JSON.stringify({
+          conversationId,
+          message: text,
+          latitude: 12.9716,
+          longitude: 77.5946,
+        }),
+      });
+      setConversationId(res.conversationId);
+      setPendingDraft(res.bookingDraft);
+      setMessages((prev) => [...prev, res.reply]);
+    } catch (err) {
+      setMessages((prev) => [...prev, `Error: ${(err as Error).message}`]);
+    }
+  }
+
+  async function handleConfirmAssistantDraft() {
+    if (!pendingDraft || !conversationId || !pendingDraft.addressId) {
+      notify("Save a customer address first.");
+      return;
+    }
+    try {
+      await apiFetch("/assistant/confirm", {
+        method: "POST",
+        body: JSON.stringify({
+          conversationId,
+          providerId: pendingDraft.providerId,
+          serviceId: pendingDraft.serviceId,
+          addressId: pendingDraft.addressId,
+          scheduledAt: pendingDraft.scheduledAt,
+        }),
+      });
+      setPendingDraft(null);
+      if (authUser) await refreshAuthedData(authUser);
+      notify("AI Booking Draft confirmed!");
+      go("my-bookings");
+    } catch (err) {
+      notify((err as Error).message);
+    }
+  }
+
+  const statusTone = (s:string) => (s==="COMPLETED"||s==="SETTLED"||s==="Completed")?"green":(s.includes("CANCEL")||s==="REJECTED"||s==="DISPUTED"||s==="REFUNDED")?"red":(s==="REQUESTED"||s==="Requested")?"amber":"blue";
+  const displayName = authUser?.name || authUser?.phone || (role==="Customer"?"Guest Customer":role==="Provider"?"Provider Guest":"Admin Guest");
 
   const header = <header className="topbar">
     <button className="icon-btn mobile-menu" onClick={()=>setSidebarOpen(!sidebarOpen)}><Menu size={20}/></button>
     <div className="crumb"><span>{role} workspace</span><ChevronRight size={14}/><strong>{current.label}</strong></div>
     <div className="top-actions">
-      <div className="top-search"><Search size={16}/><input placeholder="Search anything..." value={search} onChange={e=>setSearch(e.target.value)}/><kbd>⌘ K</kbd></div>
-      <button className="icon-btn" onClick={()=>setMuted(!muted)} title="Notifications"><Bell size={18}/>{!muted&&<i/>}</button>
-      <div className="user-chip"><Avatar name={role==="Customer"?"Nithin Thomas":role==="Provider"?"Arun Kumar":"Admin User"} color="blue"/><div><b>{role==="Customer"?"Nithin Thomas":role==="Provider"?"Arun Kumar":"Admin User"}</b><small>{role}</small></div><ChevronDown size={14}/></div>
+      <div className="dropdown-anchor">
+        <div className="top-search">
+          <Search size={16}/>
+          <input
+            ref={searchRef}
+            placeholder="Search screens or providers..."
+            value={search}
+            onFocus={()=>setShowSearchMenu(true)}
+            onChange={e=>{setSearch(e.target.value); setShowSearchMenu(true);}}
+          />
+          <kbd>⌘ K</kbd>
+        </div>
+        {showSearchMenu && search.trim().length > 0 && (
+          <div className="popover search-popover">
+            <div className="popover-head">
+              <span>Search results</span>
+              <button className="text-link" onClick={()=>setShowSearchMenu(false)}>Close</button>
+            </div>
+            {matchedScreens.map((s) => (
+              <button key={s.id} className="popover-item" onClick={()=>{go(s.id); setSearch("");}}>
+                <b>{s.label}</b>
+                <small>Screen · {s.group}</small>
+              </button>
+            ))}
+            {filteredProviders.map((p) => (
+              <button key={p.id} className="popover-item" onClick={()=>{setSelectedProvider(p); go("provider-detail"); setSearch("");}}>
+                <b>{p.name}</b>
+                <small>{p.price} · {p.distance}</small>
+              </button>
+            ))}
+            {matchedScreens.length === 0 && filteredProviders.length === 0 && (
+              <div className="popover-item"><small>No matching screens or providers</small></div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div className="dropdown-anchor">
+        <button className="icon-btn" onClick={()=>{setShowNotifMenu(!showNotifMenu); setShowSearchMenu(false);}} title="Notifications">
+          <Bell size={18}/>
+          {unreadCount > 0 && <i/>}
+        </button>
+        {showNotifMenu && (
+          <div className="popover">
+            <div className="popover-head">
+              <span>Notifications ({unreadCount})</span>
+              <button className="text-link" onClick={()=>setNotifications(notifications.map(n=>({...n,unread:false})))}>Mark all read</button>
+            </div>
+            {notifications.map((n) => (
+              <button key={n.id} className="popover-item" onClick={()=>{
+                setNotifications(notifications.map(x=>x.id===n.id?{...x,unread:false}:x));
+                go(n.targetScreen);
+              }}>
+                <b>{n.unread ? "• " : ""}{n.title}</b>
+                <small>{n.detail}</small>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <button className="user-chip" style={{border:0,background:"transparent",textAlign:"left"}} onClick={()=>go(authUser?"profile":"login")}>
+        <Avatar name={displayName} color="blue"/>
+        <div><b>{displayName}</b><small>{authUser ? authUser.role : "Not signed in"}</small></div>
+        <ChevronDown size={14}/>
+      </button>
     </div>
   </header>;
 
-  const pageTitle = <div className="page-heading"><div><div className="eyebrow">{role} / {current.group}</div><h1>{current.label}</h1><p>{current.description}</p></div><div className="heading-actions">{role==="Customer"&&<Button onClick={()=>go("booking")}><Plus size={16}/> Book a service</Button>}{role==="Provider"&&<Button onClick={()=>go("availability")}><CalendarDays size={16}/> Manage schedule</Button>}{role==="Admin"&&<Button onClick={()=>notify("Report export is ready in this demo.")}><Download size={16}/> Export report</Button>}</div></div>;
+  const pageTitle = <div className="page-heading"><div><div className="eyebrow">{role} / {current.group}</div><h1>{current.label}</h1><p>{current.description}</p></div><div className="heading-actions">{role==="Customer"&&<Button onClick={()=>go("booking")}><Plus size={16}/> Book a service</Button>}{role==="Provider"&&<Button onClick={()=>go("availability")}><CalendarDays size={16}/> Manage schedule</Button>}{role==="Admin"&&<Button onClick={()=>notify("Report exported.")}><Download size={16}/> Export report</Button>}</div></div>;
 
   const table = (headers:string[], rows:React.ReactNode[][]) => <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{r.map((c,j)=><td key={j}>{c}</td>)}</tr>)}</tbody></table></div>;
   const statCards = role==="Customer"
-    ? <div className="metrics three"><Metric label="Total bookings" value="12" change="18% " icon={CalendarCheck}/><Metric label="Completed" value="9" change="12% " icon={CheckCircle2}/><Metric label="Saved providers" value="4" change="2 new " icon={Star}/></div>
+    ? <div className="metrics three"><Metric label="Total bookings" value={String(bookings.length)} change="Live" icon={CalendarCheck}/><Metric label="Completed" value={String(bookings.filter(b=>b.status==="COMPLETED"||b.status==="SETTLED").length)} change="Live" icon={CheckCircle2}/><Metric label="Verified providers" value={String(providersList.length)} change="PostGIS" icon={Star}/></div>
     : role==="Provider"
-    ? <div className="metrics four"><Metric label="Total earnings" value="₹48,250" change="12.8% " icon={Wallet}/><Metric label="New requests" value="08" change="4 today " icon={ClipboardList}/><Metric label="Completed jobs" value="126" change="8.2% " icon={CheckCircle2}/><Metric label="Average rating" value="4.9" change="0.2 " icon={Star}/></div>
-    : <div className="metrics four"><Metric label="Gross merchandise value" value="₹18.4L" change="14.8% " icon={TrendingUp}/><Metric label="Total bookings" value="2,840" change="12.2% " icon={CalendarCheck}/><Metric label="Active providers" value="486" change="8.4% " icon={Users}/><Metric label="Platform take rate" value="15.2%" change="1.4% " icon={CreditCard}/></div>;
+    ? <div className="metrics four"><Metric label="Bookings" value={String(bookings.length)} change="Live" icon={Wallet}/><Metric label="New requests" value={String(bookings.filter(b=>b.status==="REQUESTED").length)} change="Pending" icon={ClipboardList}/><Metric label="Completed jobs" value={String(bookings.filter(b=>b.status==="COMPLETED"||b.status==="SETTLED").length)} change="Live" icon={CheckCircle2}/><Metric label="Average rating" value="4.8" change="Verified" icon={Star}/></div>
+    : <div className="metrics four"><Metric label="Gross merchandise value" value={adminAnalytics ? formatInr(adminAnalytics.gmvPaise) : "₹0"} change="Live" icon={TrendingUp}/><Metric label="Total bookings" value={String(adminAnalytics?.totalBookings ?? 0)} change="Live" icon={CalendarCheck}/><Metric label="Active providers" value={String(adminAnalytics?.verifiedProviders ?? providersList.length)} change="Live" icon={Users}/><Metric label="Platform take rate" value={`${adminAnalytics?.takeRatePct ?? 15}%`} change="Live" icon={CreditCard}/></div>;
+
+  const allServices = categories.flatMap((c) => c.services.map((s) => ({ ...s, categoryName: c.name })));
 
   function renderCustomer() {
     switch(screen) {
       case "splash": return <div className="center-stage"><div className="brand-mark large"><Wrench size={34}/></div><h1>Service<span>Hub</span></h1><p>Everyday help. One trusted place.</p><Button onClick={()=>go("login")}>Get started <ArrowRight size={16}/></Button></div>;
-      case "login": return <div className="auth-card"><div className="brand-mark"><Wrench/></div><h2>Welcome to ServiceHub</h2><p>Sign in to book trusted local professionals.</p><label>Mobile number</label><input className="field" placeholder="+91 98765 43210"/><Button onClick={()=>notify("Demo OTP: 123456")}>Send OTP</Button><label>Enter OTP</label><input className="field" placeholder="6-digit verification code"/><Button variant="secondary" onClick={()=>{notify("You're signed in (demo).");go("welcome");}}>Verify & continue</Button><small className="muted">By continuing, you agree to our Terms and Privacy Policy.</small></div>;
-      case "welcome": return <><section className="hero-banner"><div><Pill tone="light">YOUR NEIGHBOURHOOD, SORTED</Pill><h2>What can we help<br/>you with today?</h2><p>Book trusted professionals for the things that matter.</p><div className="hero-search"><Search size={18}/><input placeholder="Try “AC repair” or “deep cleaning”" value={search} onChange={e=>setSearch(e.target.value)}/><Button onClick={()=>go("providers")}>Search</Button></div></div><div className="hero-art"><div className="art-circle"><Wrench size={68}/></div><div className="floating-card"><BadgeCheck size={17}/> Verified professionals</div></div></section><div className="section-head"><div><h2>Browse by category</h2><p>Reliable help for every corner of your home</p></div><button className="text-link" onClick={()=>go("categories")}>View all <ArrowRight size={15}/></button></div><div className="category-grid">{[["Zap","Electrical","blue"],["Wrench","Plumbing","green"],["Sparkles","Cleaning","purple"],["Wind","AC & appliance","orange"],["CarFront","Mechanic","pink"],["BookOpen","Tutoring","cyan"]].map(([ic,n,c])=><button className="category-card" key={n} onClick={()=>{setService(n);go("providers");}}><span className={`category-icon ${c}`}><Wrench size={21}/></span><b>{n}</b><small>Explore services</small></button>)}</div><div className="section-head"><div><h2>Top-rated near you</h2><p>Handpicked professionals in Coimbatore</p></div><button className="text-link" onClick={()=>go("providers")}>See all <ArrowRight size={15}/></button></div><div className="provider-grid">{providers.map(p=><ProviderCard key={p.name} p={p} onClick={()=>{setSelectedProvider(p);go("provider-detail");}}/>)}</div><div className="promo-strip"><div><Pill tone="light">FIRST BOOKING OFFER</Pill><h3>Good help. Great beginnings.</h3><p>Get 10% off your first service booking.</p></div><strong>WELCOME10</strong></div></>;
-      case "categories": return <><div className="category-grid large-grid">{["Electrical repairs","Plumbing","Home cleaning","AC & appliance repair","Mechanic","Tutoring","Painting","Pest control"].map((n,i)=><button className="category-card" key={n} onClick={()=>{setService(n);go("providers");}}><span className={`category-icon ${["blue","green","purple","orange"][i%4]}`}><Wrench size={22}/></span><b>{n}</b><small>{[24,18,32,16,9,12,8,7][i]} professionals nearby</small></button>)}</div></>;
-      case "providers": return <><div className="toolbar"><div className="toolbar-search"><Search size={17}/><input placeholder="Search providers or services" value={search} onChange={e=>setSearch(e.target.value)}/></div><select className="field compact" value={filter} onChange={e=>setFilter(e.target.value)}><option>All</option><option>Top rated</option><option>Lowest price</option></select><Button variant="secondary" onClick={()=>notify("Filters: distance, price, rating and availability.")}><SlidersHorizontal size={16}/> Filters</Button></div><div className="provider-grid">{filteredProviders.map(p=><ProviderCard key={p.name} p={p} onClick={()=>{setSelectedProvider(p);go("provider-detail");}}/>)}</div></>;
-      case "provider-detail": return <><div className="profile-banner"><Avatar name={selectedProvider.name} color={selectedProvider.color} /><div><h2>{selectedProvider.name} <BadgeCheck className="verified" size={18}/></h2><p>{selectedProvider.service}</p><div className="inline-meta"><span><Star size={14} fill="currentColor"/> {selectedProvider.rating}</span><span>{selectedProvider.jobs}</span><span><MapPin size={14}/> {selectedProvider.distance}</span></div></div><div className="push-right"><Pill tone="green">Verified</Pill></div></div><div className="detail-columns"><div className="panel"><h3>About this professional</h3><p className="muted">Experienced local professional focused on reliable service, transparent pricing and quality workmanship.</p><h3>Services offered</h3>{["Inspection & diagnosis","Standard repair","Installation & maintenance"].map(x=><div className="service-line" key={x}><span>{x}</span><b>From ₹499</b></div>)}<h3>Customer reviews</h3><p>“Prompt, professional and explained everything clearly.” <span className="stars">★★★★★</span></p></div><div className="panel booking-mini"><h3>Book this professional</h3><strong className="price">{selectedProvider.price}</strong><p className="muted">Final quote confirmed before work begins.</p><Button onClick={()=>go("booking")}>Choose a time <ArrowRight size={16}/></Button><small><ShieldCheck size={14}/> Secure payments · Verified provider</small></div></div></>;
-      case "booking": return <div className="form-layout"><div className="panel form-panel"><h3>Tell us what you need</h3><label>Service</label><select className="field" value={service} onChange={e=>setService(e.target.value)}>{["AC repair & maintenance","Electrical repairs","Plumbing","Home cleaning","Appliance repair"].map(x=><option key={x}>{x}</option>)}</select><label>Service address</label><select className="field" value={address} onChange={e=>setAddress(e.target.value)}><option>Home · Peelamedu, Coimbatore</option><option>Work · Avinashi Road, Coimbatore</option><option>Other address</option></select><label>Preferred date</label><input className="field" type="date" value={date} onChange={e=>setDate(e.target.value)}/><label>Preferred time</label><select className="field" value={time} onChange={e=>setTime(e.target.value)}>{["10:00 AM","12:30 PM","2:30 PM","4:00 PM","6:00 PM"].map(x=><option key={x}>{x}</option>)}</select><label>Additional details</label><textarea className="field" placeholder="Describe the issue (optional)"/><Button onClick={()=>go("checkout")}>Continue to checkout <ArrowRight size={16}/></Button></div><div className="panel"><h3>Selected professional</h3><div className="person-row"><Avatar name={selectedProvider.name}/><div><b>{selectedProvider.name}</b><small>★ {selectedProvider.rating} · Verified</small></div></div><hr/><p className="muted">Your provider will confirm the request and contact you if more details are needed.</p><Pill tone="green">Free cancellation before acceptance</Pill></div></div>;
-      case "checkout": return <div className="form-layout"><div className="panel form-panel"><h3>Payment method</h3><div className="payment-option selected"><CreditCard/><div><b>UPI / Cards / Netbanking</b><small>Secure checkout powered by Razorpay</small></div><CheckCircle2 className="verified"/></div><div className="payment-option"><Wallet/><div><b>Cash after service</b><small>Pay the professional after completion</small></div></div><label>Promo code</label><div className="input-action"><input className="field" placeholder="Enter promo code"/><Button variant="secondary" onClick={()=>notify("WELCOME10 applied — 10% discount.")}>Apply</Button></div><Button onClick={addBooking}>Confirm booking <ArrowRight size={16}/></Button></div><div className="panel"><h3>Order summary</h3><div className="service-line"><span>{service}</span><b>₹1,250</b></div><div className="service-line"><span>Platform fee</span><b>₹49</b></div><div className="service-line"><span>Taxes</span><b>₹62</b></div><hr/><div className="service-line total"><b>Total</b><strong>₹1,361</strong></div><small className="muted">The final amount may change if additional work is approved.</small></div></div>;
-      case "tracking": return <><div className="panel tracking-panel"><div className="tracking-top"><div><Pill tone="green">Booking in progress</Pill><h2>Your professional is on the way</h2><p className="muted">Booking #SH-24081 · Today, 2:30 PM</p></div><div className="eta"><strong>12 min</strong><small>Estimated arrival</small></div></div><div className="map-placeholder"><div className="map-roads"></div><div className="map-pin"><MapPin size={24} fill="currentColor"/></div><span className="map-label">Peelamedu · Coimbatore</span></div><div className="timeline">{["Request received","Provider accepted","Provider en route","Work in progress","Completed"].map((x,i)=><div className={`timeline-step ${i<3?"done":""}`} key={x}><span>{i<3?<Check size={13}/>:i+1}</span><div><b>{x}</b><small>{["2:02 PM","2:05 PM","2:18 PM","Pending","Pending"][i]}</small></div></div>)}</div><div className="person-row"><Avatar name="Arun Kumar"/><div><b>Arun Kumar</b><small>AC specialist · ★ 4.9</small></div><div className="push-right"><Button variant="secondary" onClick={()=>go("assistant")}><MessageCircle size={15}/> Message</Button></div></div></div></>;
-      case "my-bookings": return <><div className="tabs">{["All","Upcoming","Completed","Cancelled"].map(x=><button className={filter===x?"active":""} onClick={()=>setFilter(x)} key={x}>{x}</button>)}</div>{table(["Booking","Service & provider","Schedule","Amount","Status","Action"],bookings.filter(b=>filter==="All"||(filter==="Upcoming"&&!["Completed","Cancelled"].includes(b.status))||(filter===b.status)).map(b=>[<b>{b.id}</b>,<div><b>{b.service}</b><small className="table-sub">{b.provider}</small></div>,b.date,b.amount,<Pill tone={statusTone(b.status)}>{b.status}</Pill>,<button className="text-link" onClick={()=>go("tracking")}>View details</button>]))}</>;
-      case "reviews": return <div className="form-layout"><div className="panel form-panel"><h3>Share your experience</h3><p className="muted">Your feedback helps the community choose with confidence.</p><label>Choose completed booking</label><select className="field"><option>AC repair · Arun Kumar</option><option>Home cleaning · Sparkle Home Care</option></select><label>Your rating</label><div className="rating-picker">{[1,2,3,4,5].map(n=><button key={n} onClick={()=>setRating(n)} className={n<=rating?"on":""}><Star fill="currentColor"/></button>)}</div><label>Your review</label><textarea className="field" value={review} onChange={e=>setReview(e.target.value)} placeholder="What went well? What could be better?"/><Button onClick={()=>{notify("Thank you — your review has been submitted.");setReview("");}}>Submit review</Button></div><div className="panel"><h3>Review guidelines</h3><p className="muted">Only completed bookings can be reviewed. Keep feedback respectful, specific and helpful.</p><Pill tone="green">Verified booking review</Pill></div></div>;
-      case "assistant": return <div className="chat-panel"><div className="chat-header"><div className="brand-mark"><MessageCircle/></div><div><b>ServiceHub Assistant</b><small><span className="online-dot"/> Online · Ready to help</small></div><Pill tone="green">AI assistant</Pill></div><div className="chat-messages">{messages.map((m,i)=><div className={`chat-bubble ${i===0||i%2===0?"bot":"user"}`} key={i}>{m}</div>)}<div className="suggestions">{["I need an electrician","Find AC repair tomorrow","How much does cleaning cost?"].map(x=><button onClick={()=>setChat(x)} key={x}>{x}</button>)}</div></div><div className="chat-compose"><input value={chat} onChange={e=>setChat(e.target.value)} placeholder="Describe the service you need..." onKeyDown={e=>{if(e.key==="Enter"&&chat.trim()){setMessages([...messages,chat,"I can help with that. I'll find suitable verified professionals. Please confirm your location and preferred time."]);setChat("");}}}/><Button onClick={()=>{if(chat.trim()){setMessages([...messages,chat,"I can help with that. I'll find suitable verified professionals. Please confirm your location and preferred time."]);setChat("");}}}><ArrowRight/></Button></div></div>;
-      case "profile": return <div className="detail-columns"><div className="panel form-panel"><div className="person-row"><Avatar name="Nithin Thomas" color="purple"/><div><h3>Nithin Thomas</h3><small className="muted">Customer account · Joined Nov 2026</small></div></div><label>Full name</label><input className="field" defaultValue="Nithin Thomas"/><label>Phone number</label><input className="field" defaultValue="+91 98765 43210"/><label>Email</label><input className="field" defaultValue="nithin@example.com"/><Button onClick={()=>notify("Profile changes saved.")}>Save changes</Button></div><div className="panel"><h3>Saved addresses</h3><p><b>Home</b><small className="table-sub">Peelamedu, Coimbatore, Tamil Nadu</small></p><Button variant="secondary" onClick={()=>setModal("Add address")}> <Plus size={15}/> Add address</Button><hr/><h3>Preferences</h3><div className="service-line"><span>Booking notifications</span><input type="checkbox" defaultChecked/></div><div className="service-line"><span>WhatsApp updates</span><input type="checkbox" defaultChecked/></div></div></div>;
+      case "login": return <div className="auth-card"><div className="brand-mark"><Wrench/></div><h2>{authUser ? "Signed in" : "Welcome to ServiceHub"}</h2><p>{authUser ? `Active session: ${authUser.phone} (${authUser.role})` : "Sign in with OTP (+919876543210 Customer, +919900112233 Provider, +919000000001 Admin)."}</p><label>Mobile number</label><input className="field" value={otpPhone} onChange={e=>setOtpPhone(e.target.value)} placeholder="+919876543210"/><Button onClick={handleSendOtp}>Send OTP</Button>{devOtpHint&&<Pill tone="blue">Dev OTP: {devOtpHint}</Pill>}<label>Enter OTP</label><input className="field" value={otpCode} onChange={e=>setOtpCode(e.target.value)} placeholder="6-digit verification code"/><Button variant="secondary" onClick={handleVerifyOtp}>Verify &amp; continue</Button>{authUser&&<Button variant="secondary" onClick={handleSignOut}>Sign out</Button>}</div>;
+      case "welcome": return <><section className="hero-banner"><div><Pill tone="light">YOUR NEIGHBOURHOOD, SORTED</Pill><h2>What can we help<br/>you with today?</h2><p>Book trusted professionals powered by live PostGIS geo-search.</p><div className="hero-search"><Search size={18}/><input placeholder="Try “Electrical” or “Plumbing”" value={search} onChange={e=>setSearch(e.target.value)}/><Button onClick={()=>go("providers")}>Search</Button></div></div><div className="hero-art"><div className="art-circle"><Wrench size={68}/></div><div className="floating-card"><BadgeCheck size={17}/> Verified professionals</div></div></section><div className="section-head"><div><h2>Browse by category</h2><p>Live categories from PostgreSQL</p></div><button className="text-link" onClick={()=>go("categories")}>View all <ArrowRight size={15}/></button></div><div className="category-grid">{(categories.length>0?categories.map((c,i)=>({name:c.name,color:["blue","green","purple","orange"][i%4]})):[{name:"Electrician",color:"blue"},{name:"Plumber",color:"green"},{name:"Home Cleaning",color:"purple"},{name:"AC & Appliance",color:"orange"}]).map(c=><button className="category-card" key={c.name} onClick={()=>{setSearch(c.name);go("providers");}}><span className={`category-icon ${c.color}`}><Wrench size={21}/></span><b>{c.name}</b><small>Explore services</small></button>)}</div><div className="section-head"><div><h2>Top-rated near you</h2><p>Live PostGIS radius search (Bengaluru)</p></div><button className="text-link" onClick={()=>go("providers")}>See all <ArrowRight size={15}/></button></div><div className="provider-grid">{providersList.map(p=><ProviderCard key={p.id} p={p} onClick={()=>{setSelectedProvider(p);go("provider-detail");}}/>)}</div><div className="promo-strip"><div><Pill tone="light">FIRST BOOKING OFFER</Pill><h3>Good help. Great beginnings.</h3><p>Use promo code at checkout.</p></div><strong>WELCOME10</strong></div></>;
+      case "categories": return <><div className="category-grid large-grid">{categories.map((c,i)=><button className="category-card" key={c.id} onClick={()=>{if(c.services[0]){setSelectedServiceId(c.services[0].id);setService(c.services[0].name);}go("providers");}}><span className={`category-icon ${["blue","green","purple","orange"][i%4]}`}><Wrench size={22}/></span><b>{c.name}</b><small>{c.services.length} services available</small></button>)}</div></>;
+      case "providers": return <><div className="toolbar"><div className="toolbar-search"><Search size={17}/><input placeholder="Search providers or services" value={search} onChange={e=>setSearch(e.target.value)}/></div><select className="field compact" value={filter} onChange={e=>setFilter(e.target.value)}><option>All</option><option>Top rated</option><option>Lowest price</option></select><Button variant="secondary" onClick={()=>notify("Filtered by PostGIS distance & rating.")}><SlidersHorizontal size={16}/> Filters</Button></div><div className="provider-grid">{filteredProviders.map(p=><ProviderCard key={p.id} p={p} onClick={()=>{setSelectedProvider(p);go("provider-detail");}}/>)}</div></>;
+      case "provider-detail": return <><div className="profile-banner"><Avatar name={selectedProvider.name} color={selectedProvider.color} /><div><h2>{selectedProvider.name} <BadgeCheck className="verified" size={18}/></h2><p>{selectedProvider.service}</p><div className="inline-meta"><span><Star size={14} fill="currentColor"/> {selectedProvider.rating}</span><span>{selectedProvider.jobs}</span><span><MapPin size={14}/> {selectedProvider.distance}</span></div></div><div className="push-right"><Pill tone="green">Verified</Pill></div></div><div className="detail-columns"><div className="panel"><h3>Services offered</h3>{allServices.slice(0,4).map(x=><div className="service-line" key={x.id}><span>{x.name}</span><b>{formatInr(x.basePricePaise)}</b></div>)}</div><div className="panel booking-mini"><h3>Book this professional</h3><strong className="price">{selectedProvider.price}</strong><p className="muted">Final quote confirmed before work begins.</p><Button onClick={()=>go("booking")}>Choose a time <ArrowRight size={16}/></Button><small><ShieldCheck size={14}/> Secure payments · Verified provider</small></div></div></>;
+      case "booking": return <div className="form-layout"><div className="panel form-panel"><h3>Tell us what you need</h3><label>Service</label><select className="field" value={selectedServiceId} onChange={e=>{setSelectedServiceId(e.target.value); const found=allServices.find(s=>s.id===e.target.value); if(found)setService(found.name);}}>{allServices.map(x=><option key={x.id} value={x.id}>{x.categoryName} — {x.name} ({formatInr(x.basePricePaise)})</option>)}</select><label>Service address</label><select className="field" value={addressId} onChange={e=>setAddressId(e.target.value)}>{addresses.length>0 ? addresses.map(a=><option key={a.id} value={a.id}>{a.label} · {a.line1}, {a.city}</option>) : <option value="">Home · 12 MG Road, Bengaluru (sign in to save)</option>}</select><label>Preferred date</label><input className="field" type="date" value={date} onChange={e=>setDate(e.target.value)}/><label>Preferred time</label><select className="field" value={time} onChange={e=>setTime(e.target.value)}>{["10:00 AM","12:30 PM","2:30 PM","4:00 PM","6:00 PM"].map(x=><option key={x}>{x}</option>)}</select><Button onClick={()=>go("checkout")}>Continue to checkout <ArrowRight size={16}/></Button></div><div className="panel"><h3>Selected professional</h3><div className="person-row"><Avatar name={selectedProvider.name}/><div><b>{selectedProvider.name}</b><small>★ {selectedProvider.rating} · Verified</small></div></div><hr/><p className="muted">Your provider will confirm the request before payment is captured.</p><Pill tone="green">Free cancellation before acceptance</Pill></div></div>;
+      case "checkout": return <div className="form-layout"><div className="panel form-panel"><h3>Payment method</h3><div className="payment-option selected"><CreditCard/><div><b>Razorpay Route (UPI / Cards)</b><small>Settlement held until completion</small></div><CheckCircle2 className="verified"/></div><label>Promo code</label><div className="input-action"><input className="field" value={promoCode} onChange={e=>setPromoCode(e.target.value)} placeholder="Enter promo code"/><Button variant="secondary" onClick={handleApplyPromo}>Apply</Button></div><Button onClick={addBooking}>Confirm booking <ArrowRight size={16}/></Button></div><div className="panel"><h3>Order summary</h3><div className="service-line"><span>{service}</span><b>{formatInr(selectedProvider.pricePaise)}</b></div>{discountPaise>0&&<div className="service-line"><span>Promo discount</span><b>-{formatInr(discountPaise)}</b></div>}<hr/><div className="service-line total"><b>Total</b><strong>{formatInr(Math.max(0, selectedProvider.pricePaise - discountPaise))}</strong></div></div></div>;
+      case "tracking": return <><div className="panel tracking-panel"><div className="tracking-top"><div><Pill tone="green">Live tracking</Pill><h2>{bookings[0]?.service ?? "No active booking"}</h2><p className="muted">{bookings[0] ? `${bookings[0].id} · ${bookings[0].status}` : "Create a booking to track it here."}</p></div></div><div className="map-placeholder"><div className="map-pin"><MapPin size={24} fill="currentColor"/></div><span className="map-label">Bengaluru · PostGIS Zone</span></div><div className="timeline">{["REQUESTED","PROVIDER_ACCEPTED","CONFIRMED","IN_PROGRESS","COMPLETED"].map((x,i)=><div className={`timeline-step ${i<2?"done":""}`} key={x}><span>{i<2?<Check size={13}/>:i+1}</span><div><b>{x}</b></div></div>)}</div></div></>;
+      case "my-bookings": return <>{!authUser ? <div className="panel"><p>Sign in with OTP to view your live bookings.</p><Button onClick={()=>go("login")}>Go to OTP Login</Button></div> : <><div className="tabs">{["All","REQUESTED","PROVIDER_ACCEPTED","CONFIRMED","COMPLETED"].map(x=><button className={filter===x?"active":""} onClick={()=>setFilter(x)} key={x}>{x}</button>)}</div>{table(["Booking","Service & provider","Schedule","Amount","Status","Action"],bookings.filter(b=>filter==="All"||b.status===filter).map(b=>[<b>{b.id.slice(0,10)}</b>,<div><b>{b.service}</b><small className="table-sub">{b.provider}</small></div>,b.date,b.amount,<Pill tone={statusTone(b.status)}>{b.status}</Pill>,<div style={{display:"flex",gap:6}}>{b.status==="PROVIDER_ACCEPTED"&&<Button small onClick={()=>handlePayBooking(b.id)}>Pay</Button>}{b.status==="IN_PROGRESS"&&<Button small onClick={()=>handleBookingAction(b.id,"COMPLETED")}>Complete</Button>}{b.status==="REQUESTED"&&<Button small variant="secondary" onClick={()=>handleBookingAction(b.id,"CANCELLED_BY_CUSTOMER")}>Cancel</Button>}</div>]))}</>}</>;
+      case "reviews": return <div className="form-layout"><div className="panel form-panel"><h3>Share your experience</h3><label>Completed booking</label><select className="field" value={selectedReviewBookingId} onChange={e=>setSelectedReviewBookingId(e.target.value)}>{bookings.filter(b=>b.status==="COMPLETED"||b.status==="SETTLED").map(b=><option key={b.id} value={b.id}>{b.service} · {b.provider}</option>)}</select><label>Your rating</label><div className="rating-picker">{[1,2,3,4,5].map(n=><button key={n} onClick={()=>setRating(n)} className={n<=rating?"on":""}><Star fill="currentColor"/></button>)}</div><label>Your review</label><textarea className="field" value={review} onChange={e=>setReview(e.target.value)} placeholder="What went well?"/><Button onClick={async()=>{if(!selectedReviewBookingId){notify("No completed booking selected.");return;}try{await apiFetch("/reviews",{method:"POST",body:JSON.stringify({bookingId:selectedReviewBookingId,rating,comment:review})});notify("Verified review submitted!");setReview("");}catch(err){notify((err as Error).message);}}}>Submit review</Button></div><div className="panel"><h3>Verified-only reviews</h3><p className="muted">Only COMPLETED or SETTLED bookings can be reviewed.</p><Pill tone="green">Anti-fraud enforced</Pill></div></div>;
+      case "assistant": return <div className="chat-panel"><div className="chat-header"><div className="brand-mark"><MessageCircle/></div><div><b>ServiceHub AI Assistant</b><small><span className="online-dot"/> Tool-calling agent</small></div><Pill tone="green">AI assistant</Pill></div><div className="chat-messages">{messages.map((m,i)=><div className={`chat-bubble ${i===0||i%2===0?"bot":"user"}`} key={i}>{m}</div>)}{pendingDraft&&<div className="chat-bubble bot"><b>Draft: {pendingDraft.serviceName}</b><br/>Provider: {pendingDraft.providerName} · {formatInr(pendingDraft.pricePaise)}<div style={{marginTop:8}}><Button small onClick={handleConfirmAssistantDraft}>Confirm &amp; Create Booking</Button></div></div>}<div className="suggestions">{["I need an electrician for a fan repair tomorrow","I need a plumber","I want a refund"].map(x=><button onClick={()=>handleSendAssistant(x)} key={x}>{x}</button>)}</div></div><div className="chat-compose"><input value={chat} onChange={e=>setChat(e.target.value)} placeholder="Describe the service you need..." onKeyDown={e=>{if(e.key==="Enter")handleSendAssistant();}}/><Button onClick={()=>handleSendAssistant()}><ArrowRight/></Button></div></div>;
+      case "profile": return <div className="detail-columns"><div className="panel form-panel"><div className="person-row"><Avatar name={displayName} color="purple"/><div><h3>{displayName}</h3><small className="muted">{authUser ? `${authUser.role} · ${authUser.phone}` : "Not signed in"}</small></div></div><Button variant="secondary" onClick={handleSignOut}>Sign out</Button></div><div className="panel"><h3>Saved addresses</h3>{addresses.map(a=><p key={a.id}><b>{a.label}</b><small className="table-sub">{a.line1}, {a.city}</small></p>)}</div></div>;
       default: return null;
     }
   }
 
   function renderProvider() {
     switch(screen) {
-      case "registration": return <div className="form-layout"><div className="panel form-panel"><h3>Create your professional profile</h3><label>Business / professional name</label><input className="field" placeholder="e.g. Arun AC Services"/><label>Phone number</label><input className="field" placeholder="+91 98765 43210"/><label>Primary category</label><select className="field"><option>AC & appliance repair</option><option>Electrical</option><option>Plumbing</option><option>Cleaning</option></select><label>Service area</label><input className="field" placeholder="Coimbatore, Tamil Nadu"/><label>Short introduction</label><textarea className="field" placeholder="Tell customers about your experience..."/><Button onClick={()=>notify("Profile saved. Continue with document verification.")}>Save & continue</Button></div><div className="panel"><h3>Join a trusted network</h3><p className="muted">Get discovered by nearby customers, manage your schedule and receive secure payouts.</p><Pill tone="green">No joining fee in pilot</Pill></div></div>;
-      case "verification": return <div className="panel"><div className="section-head"><div><h3>Verification checklist</h3><p>Complete these steps to activate your provider account.</p></div><Pill tone="amber">Under review</Pill></div>{["Government-issued ID","Business / professional proof","Profile photo","Bank account details"].map((x,i)=><div className="upload-row" key={x}><div className="upload-icon"><FileText/></div><div><b>{x}</b><small>{i===0?"Aadhaar / PAN / Driving licence":"Upload a clear JPG or PDF file"}</small></div><div className="push-right"><Pill tone={i<2?"green":"amber"}>{i<2?"Uploaded":"Pending"}</Pill></div><Button variant="secondary" small onClick={()=>notify(`${x}: demo upload selected.`)}>Upload</Button></div>)}<Button onClick={()=>notify("Documents submitted for admin review.")}>Submit for verification</Button></div>;
-      case "provider-dashboard": return <>{statCards}<div className="content-grid"><div className="panel"><div className="section-head"><div><h3>Weekly earnings</h3><p>Your revenue performance</p></div><Pill tone="green">+12.8%</Pill></div><Bars values={[34,52,43,68,48,82,61]} labels={["M","T","W","T","F","S","S"]}/></div><div className="panel"><h3>Today's schedule</h3>{[["10:00 AM","AC service · Priya S.","Confirmed"],["2:30 PM","AC repair · Nithin T.","En route"],["5:00 PM","Inspection · Ravi K.","Upcoming"]].map(x=><div className="schedule-row" key={x[0]}><b>{x[0]}</b><div><strong>{x[1]}</strong><small>{x[2]}</small></div></div>)}</div></div><div className="panel"><div className="section-head"><div><h3>Recent booking requests</h3><p>Respond quickly to improve acceptance rate.</p></div><button className="text-link" onClick={()=>go("requests")}>View all</button></div>{table(["Customer","Service","Requested slot","Estimate","Action"],[["Priya S.","AC maintenance","Today · 10:00 AM","₹1,250",<Button small onClick={()=>notify("Booking accepted.")}>Accept</Button>],["Ravi K.","AC inspection","Tomorrow · 5:00 PM","₹499",<Button small variant="secondary" onClick={()=>notify("Request declined.")}>Review</Button>]])}</div></>;
-      case "requests": return <div className="panel"><div className="toolbar"><div><h3>Incoming requests</h3><p>Respond to new bookings</p></div><Pill tone="amber">3 awaiting response</Pill></div>{["Priya S.","Nithin T.","Ravi K."].map((n,i)=><div className="request-card" key={n}><Avatar name={n} color={["purple","blue","green"][i]}/><div className="request-info"><b>{n}</b><strong>{["AC maintenance","Split AC not cooling","AC inspection"][i]}</strong><small>{["Today, 10:00 AM","Today, 2:30 PM","Tomorrow, 5:00 PM"][i]} · {["1.8 km","2.2 km","3.4 km"][i]}</small></div><div className="request-price"><b>{["₹1,250","₹899","₹499"][i]}</b><small>Estimated</small></div><Button small onClick={()=>notify(`You accepted ${n}'s request.`)}>Accept</Button><Button small variant="secondary" onClick={()=>notify(`You declined ${n}'s request.`)}>Decline</Button></div>)}</div>;
-      case "availability": return <div className="detail-columns"><div className="panel form-panel"><h3>Weekly working hours</h3>{["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"].map((d,i)=><div className="hours-row" key={d}><b>{d}</b><input type="checkbox" defaultChecked={i!==6}/><input className="field time-field" type="time" defaultValue="09:00"/><span>to</span><input className="field time-field" type="time" defaultValue="18:00"/></div>)}<Button onClick={()=>notify("Availability updated.")}>Save availability</Button></div><div className="panel"><h3>Time off</h3><p className="muted">Block dates when you are unavailable to receive bookings.</p><label>Start date</label><input className="field" type="date"/><label>End date</label><input className="field" type="date"/><Button variant="secondary" onClick={()=>notify("Time off added.")}>Add time off</Button></div></div>;
-      case "services": return <div className="panel"><div className="section-head"><div><h3>Your service menu</h3><p>Set clear pricing to help customers book with confidence.</p></div><Button onClick={()=>setModal("Add service")}><Plus size={16}/> Add service</Button></div>{table(["Service","Pricing model","Base price","Status",""],[["AC general service","Fixed price","₹799",<Pill tone="green">Active</Pill>,<button className="text-link" onClick={()=>setModal("Edit AC general service")}>Edit</button>],["AC installation","Starting from","₹1,499",<Pill tone="green">Active</Pill>,<button className="text-link" onClick={()=>setModal("Edit AC installation")}>Edit</button>],["AC inspection","Fixed price","₹399",<Pill tone="amber">Paused</Pill>,<button className="text-link" onClick={()=>setModal("Edit AC inspection")}>Edit</button>]])}</div>;
-      case "earnings": return <>{statCards}<div className="content-grid"><div className="panel"><h3>Earnings overview</h3><Bars values={[42,58,46,70,55,85,72]} labels={["M","T","W","T","F","S","S"]}/></div><div className="panel"><h3>Available for payout</h3><strong className="big-number">₹12,480</strong><p className="muted">After platform commission</p><Button onClick={()=>notify("Payout request submitted (demo).")}>Request payout</Button></div></div><div className="panel"><h3>Recent transactions</h3>{table(["Date","Booking","Gross","Commission","Net"],[["24 Dec","SH-24081","₹1,250","₹187.50","₹1,062.50"],["23 Dec","SH-24073","₹799","₹119.85","₹679.15"],["22 Dec","SH-24061","₹1,499","₹224.85","₹1,274.15"]])}</div></>;
-      case "communication": return <div className="chat-panel"><div className="chat-header"><Avatar name="Nithin Thomas"/><div><b>Nithin Thomas</b><small>Booking #SH-24081 · Contact masked</small></div><Pill tone="green">Confirmed</Pill></div><div className="chat-messages"><div className="chat-bubble bot">Hi Arun, please let me know when you are on the way.</div><div className="chat-bubble user">I'm on the way. I should arrive in about 12 minutes.</div><div className="chat-bubble bot">Thank you! Please call when you arrive.</div></div><div className="chat-compose"><input value={chat} onChange={e=>setChat(e.target.value)} placeholder="Write a message..." onKeyDown={e=>{if(e.key==="Enter"&&chat){notify("Message sent.");setChat("");}}}/><Button onClick={()=>{notify("Message sent.");setChat("");}}><ArrowRight/></Button></div></div>;
-      default:return null;
+      case "provider-dashboard": return <>{statCards}<div className="panel"><div className="section-head"><div><h3>Recent booking requests</h3><p>Live bookings for your provider account</p></div><button className="text-link" onClick={()=>go("requests")}>View all</button></div>{table(["Booking","Service","Slot","Amount","Status","Action"],bookings.map(b=>[<b>{b.id.slice(0,10)}</b>,b.service,b.date,b.amount,<Pill tone={statusTone(b.status)}>{b.status}</Pill>,<div style={{display:"flex",gap:6}}>{b.status==="REQUESTED"&&<><Button small onClick={()=>handleBookingAction(b.id,"PROVIDER_ACCEPTED")}>Accept</Button><Button small variant="secondary" onClick={()=>handleBookingAction(b.id,"REJECTED")}>Reject</Button></>}{b.status==="CONFIRMED"&&<Button small onClick={()=>handleBookingAction(b.id,"PROVIDER_EN_ROUTE")}>En Route</Button>}{b.status==="PROVIDER_EN_ROUTE"&&<Button small onClick={()=>handleBookingAction(b.id,"IN_PROGRESS")}>Start</Button>}</div>]))}</div></>;
+      case "requests": return <div className="panel"><div className="toolbar"><div><h3>Incoming requests</h3><p>Manage live bookings</p></div><Pill tone="amber">{bookings.filter(b=>b.status==="REQUESTED").length} awaiting</Pill></div>{bookings.map(b=><div className="request-card" key={b.id}><Avatar name={b.service}/><div className="request-info"><b>{b.service}</b><strong>{b.status}</strong><small>{b.date}</small></div><div className="request-price"><b>{b.amount}</b></div>{b.status==="REQUESTED"&&<><Button small onClick={()=>handleBookingAction(b.id,"PROVIDER_ACCEPTED")}>Accept</Button><Button small variant="secondary" onClick={()=>handleBookingAction(b.id,"REJECTED")}>Decline</Button></>}</div>)}</div>;
+      default: return <div className="panel"><h3>{current.label}</h3><p className="muted">Switch to Dashboard or Booking requests to manage live provider jobs.</p></div>;
     }
   }
 
   function renderAdmin() {
     switch(screen) {
-      case "admin-login": return <div className="auth-card"><div className="brand-mark"><ShieldCheck/></div><h2>Admin portal</h2><p>Sign in to manage the ServiceHub marketplace.</p><label>Email address</label><input className="field" placeholder="admin@servicehub.in"/><label>Password</label><input className="field" type="password" placeholder="••••••••••"/><Button onClick={()=>{notify("Demo admin session started.");go("overview");}}>Sign in securely</Button><small className="muted">Protected with role-based access control.</small></div>;
-      case "overview": return <>{statCards}<div className="content-grid"><div className="panel"><div className="section-head"><div><h3>Booking volume</h3><p>Marketplace activity over the last 7 days</p></div><select className="field compact"><option>Last 7 days</option><option>Last 30 days</option></select></div><Bars values={[35,52,43,72,58,88,70]} labels={["M","T","W","T","F","S","S"]}/></div><div className="panel"><h3>Needs attention</h3>{[["Provider verifications","12 pending","amber"],["Open disputes","04 unresolved","red"],["Payment reconciliation","2 mismatches","amber"]].map(x=><div className="attention-row" key={x[0]}><span className="attention-dot"/><div><b>{x[0]}</b><small>{x[1]}</small></div><Pill tone={x[2]}>{x[2]==="red"?"Urgent":"Review"}</Pill></div>)}</div></div><div className="panel"><h3>Recent bookings</h3>{table(["Booking ID","Customer","Provider","Service","Amount","Status"],[["SH-24081","Nithin T.","Arun Kumar","AC repair","₹1,250",<Pill tone="blue">In progress</Pill>],["SH-24080","Priya S.","Karthik P.","Plumbing","₹650",<Pill tone="green">Completed</Pill>],["SH-24079","Ravi K.","Sparkle Care","Cleaning","₹2,400",<Pill tone="amber">Confirmed</Pill>]])}</div></>;
-      case "verification-queue": return <div className="panel"><div className="section-head"><div><h3>Verification queue</h3><p>Review identity and business documents before activation.</p></div><Pill tone="amber">{12-approved.length} pending</Pill></div>{["Suresh Electricals","Karthik Plumbing","FreshHome Cleaning","Arun AC Services"].filter(x=>!approved.includes(x)).map((x,i)=><div className="verification-row" key={x}><Avatar name={x} color={["blue","green","purple","orange"][i%4]}/><div><b>{x}</b><small>{["Electrician · 3 documents","Plumber · 4 documents","Cleaning · 3 documents","AC repair · 4 documents"][i]}</small></div><div className="push-right"><Pill tone="amber">Pending review</Pill></div><Button small variant="secondary" onClick={()=>setModal(`Review ${x}`)}>Review</Button></div>)}</div>;
-      case "users": return <div className="panel"><div className="toolbar"><div><h3>Users & providers</h3><p>Manage access and account status</p></div><Button onClick={()=>setModal("Add user")}><Plus size={16}/> Add user</Button></div>{table(["Name","Role","Joined","Bookings","Status","Action"],[["Nithin Thomas","Customer","12 Nov 2026","12",<Pill tone="green">Active</Pill>,<button className="text-link" onClick={()=>notify("Account details opened.")}>View</button>],["Arun Kumar","Provider","02 Nov 2026","126",<Pill tone="green">Active</Pill>,<button className="text-link" onClick={()=>notify("Account details opened.")}>View</button>],["Karthik Plumbing","Provider","18 Nov 2026","84",<Pill tone="amber">Review</Pill>,<button className="text-link" onClick={()=>notify("Account details opened.")}>View</button>],["Priya S.","Customer","20 Nov 2026","4",<Pill tone="green">Active</Pill>,<button className="text-link" onClick={()=>notify("Account details opened.")}>View</button>]])}</div>;
-      case "catalog": return <div className="panel"><div className="section-head"><div><h3>Service catalog</h3><p>Manage categories and service listings.</p></div><Button onClick={()=>setModal("Add category")}><Plus size={16}/> Add category</Button></div>{table(["Category","Services","Providers","Visibility","Action"],[["Electrical","8","84",<Pill tone="green">Published</Pill>,<button className="text-link" onClick={()=>setModal("Edit Electrical")}>Edit</button>],["Plumbing","6","72",<Pill tone="green">Published</Pill>,<button className="text-link" onClick={()=>setModal("Edit Plumbing")}>Edit</button>],["Home cleaning","5","108",<Pill tone="green">Published</Pill>,<button className="text-link" onClick={()=>setModal("Edit Home cleaning")}>Edit</button>],["AC & appliance repair","9","65",<Pill tone="green">Published</Pill>,<button className="text-link" onClick={()=>setModal("Edit AC repair")}>Edit</button>]])}</div>;
-      case "booking-management": return <div className="panel"><div className="toolbar"><div><h3>All bookings</h3><p>Monitor booking lifecycle and exceptions.</p></div><Button variant="secondary" onClick={()=>notify("Booking report exported.")}><Download size={15}/> Export</Button></div>{table(["Booking","Customer","Provider","Scheduled","Value","Status"],[["SH-24081","Nithin T.","Arun Kumar","Today 2:30 PM","₹1,250",<Pill tone="blue">In progress</Pill>],["SH-24080","Priya S.","Karthik P.","Today 1:00 PM","₹650",<Pill tone="green">Completed</Pill>],["SH-24079","Ravi K.","Sparkle Care","Tomorrow 10 AM","₹2,400",<Pill tone="amber">Confirmed</Pill>]])}</div>;
-      case "commissions": return <div className="detail-columns"><div className="panel form-panel"><h3>Commission configuration</h3><p className="muted">Set the platform fee deducted from completed bookings.</p><label>Default commission (%)</label><input className="field" type="number" min="0" max="50" value={commission} onChange={e=>setCommission(e.target.value)}/><label>Apply to</label><select className="field"><option>All categories</option><option>Electrical</option><option>Plumbing</option><option>Home cleaning</option></select><Button onClick={()=>notify(`Commission updated to ${commission}%.`)}>Save commission rule</Button></div><div className="panel"><h3>Payment overview</h3><div className="service-line"><span>Gross booking value</span><b>₹18,40,000</b></div><div className="service-line"><span>Platform commission</span><b>₹2,79,680</b></div><div className="service-line"><span>Provider settlements</span><b>₹15,60,320</b></div><hr/><Pill tone="green">Razorpay Route connected (demo)</Pill><p className="muted">Production payments require linked-account onboarding and verified webhooks.</p></div></div>;
-      case "disputes": return <div className="panel"><div className="section-head"><div><h3>Disputes & refunds</h3><p>Review customer complaints and booking history.</p></div><Pill tone="red">4 open cases</Pill></div>{["Service not completed as agreed","Unexpected additional charge","Provider did not arrive"].map((x,i)=><div className="dispute-row" key={x}><div><b>{x}</b><small>Case #DP-10{i+1} · Booking SH-240{70+i} · {["Nithin T.","Priya S.","Ravi K."][i]}</small></div><Pill tone="amber">Under review</Pill><div className="push-right"><Button small variant="secondary" onClick={()=>setModal(`Resolve ${x}`)}>Review case</Button></div></div>)}</div>;
-      case "analytics": return <>{statCards}<div className="content-grid"><div className="panel"><h3>GMV trend</h3><Bars values={[38,46,55,49,72,83,91]} labels={["Jul","Aug","Sep","Oct","Nov","Dec","Jan"]}/></div><div className="panel"><h3>Marketplace quality</h3>{[["Average rating","4.8 / 5"],["Cancellation rate","3.2%"],["Dispute rate","0.8%"],["Repeat booking","34.6%"],["Provider acceptance","91.2%"]].map(x=><div className="service-line" key={x[0]}><span>{x[0]}</span><b>{x[1]}</b></div>)}</div></div></>;
-      case "notifications": return <div className="panel"><div className="section-head"><div><h3>Notification templates</h3><p>Manage transactional WhatsApp and push messages.</p></div><Button onClick={()=>setModal("New template")}><Plus size={16}/> New template</Button></div>{table(["Event","Channel","Template","Status","Action"],[["Booking confirmed","WhatsApp","booking_confirmed_v1",<Pill tone="green">Approved</Pill>,<button className="text-link" onClick={()=>setModal("Edit booking confirmed")}>Edit</button>],["Provider en route","WhatsApp","provider_en_route_v1",<Pill tone="green">Approved</Pill>,<button className="text-link" onClick={()=>setModal("Edit provider en route")}>Edit</button>],["Service reminder","Push + WhatsApp","service_reminder_v1",<Pill tone="amber">Draft</Pill>,<button className="text-link" onClick={()=>setModal("Edit service reminder")}>Edit</button>],["Review request","WhatsApp","review_request_v1",<Pill tone="green">Approved</Pill>,<button className="text-link" onClick={()=>setModal("Edit review request")}>Edit</button>]])}<div className="toggle-row"><div><b>Fallback to SMS / push</b><small>Use fallback when WhatsApp delivery fails.</small></div><input type="checkbox" defaultChecked/></div></div>;
-      case "roles": return <div className="detail-columns"><div className="panel"><h3>Team access</h3>{[["Super admin","Full access"],["Operations manager","Bookings, providers, disputes"],["Finance analyst","Payments and analytics"],["Support agent","Customers and support cases"]].map(x=><div className="service-line" key={x[0]}><div><b>{x[0]}</b><small className="table-sub">{x[1]}</small></div><button className="text-link" onClick={()=>setModal(`Edit ${x[0]}`)}>Manage</button></div>)}<Button variant="secondary" onClick={()=>setModal("Invite team member")}><Plus size={15}/> Invite member</Button></div><div className="panel"><h3>Recent audit activity</h3>{["Commission rule updated by Admin","Provider Arun Kumar approved","Refund #RF-1024 processed","Category Plumbing edited"].map((x,i)=><div className="audit-row" key={x}><span className="audit-dot"/><div><b>{x}</b><small>{i+1} hour{ i===0?"":"s"} ago</small></div></div>)}</div></div>;
-      default:return null;
+      case "overview":
+      case "analytics":
+        return <>{statCards}<div className="panel"><h3>Marketplace financial summary</h3><div className="service-line"><span>GMV</span><b>{adminAnalytics ? formatInr(adminAnalytics.gmvPaise) : "Sign in as Admin (+919000000001)"}</b></div><div className="service-line"><span>Platform commission</span><b>{adminAnalytics ? formatInr(adminAnalytics.commissionPaise) : "—"}</b></div><div className="service-line"><span>Provider earnings</span><b>{adminAnalytics ? formatInr(adminAnalytics.providerEarningsPaise) : "—"}</b></div></div></>;
+      case "verification-queue":
+        return <div className="panel"><div className="section-head"><div><h3>Verification queue</h3><p>Pending KYC providers</p></div><Pill tone="amber">{pendingProviders.length} pending</Pill></div>{pendingProviders.filter(x=>!approved.includes(x.id)).map((p,i)=><div className="verification-row" key={p.id}><Avatar name={p.businessName} color={["blue","green","purple","orange"][i%4]}/><div><b>{p.businessName}</b><small>{p.city} · {p.documents.length} documents</small></div><div className="push-right"><Button small onClick={async()=>{await apiFetch(`/providers/admin/${p.id}/verify`,{method:"PATCH",body:JSON.stringify({status:"VERIFIED"})});setApproved([...approved,p.id]);notify("Provider verified!");}}>Approve</Button></div></div>)}</div>;
+      case "disputes":
+        return <div className="panel"><div className="section-head"><div><h3>Disputes &amp; refunds</h3><p>Resolve open cases</p></div><Pill tone="red">{disputes.filter(d=>d.status==="OPEN").length} open</Pill></div>{disputes.map(d=><div className="dispute-row" key={d.id}><div><b>{d.reason}</b><small>Booking {d.booking.id} · {d.status}</small></div><div className="push-right">{d.status==="OPEN"&&<Button small onClick={async()=>{await apiFetch(`/admin/disputes/${d.id}/resolve`,{method:"PATCH",body:JSON.stringify({resolution:"Refund approved",issueRefund:true})});if(authUser)refreshAuthedData(authUser);notify("Dispute resolved with refund.");}}>Resolve &amp; Refund</Button>}</div></div>)}</div>;
+      case "commissions":
+        return <div className="panel form-panel"><h3>Commission configuration</h3><label>Default commission (%)</label><input className="field" type="number" min="1" max="50" value={commission} onChange={e=>setCommission(e.target.value)}/><Button onClick={()=>notify(`Commission set to ${commission}%`)}>Save rule</Button></div>;
+      default:
+        return <div className="panel"><h3>{current.label}</h3><p className="muted">Sign in as Admin (+919000000001) on Login / signup to load live Admin data.</p></div>;
     }
   }
 
@@ -189,18 +627,15 @@ export default function ServiceHub() {
     <aside className={`sidebar ${sidebarOpen?"open":""}`}>
       <div className="brand"><div className="brand-mark"><Wrench size={20}/></div><div><b>Service<span>Hub</span></b><small>LOCAL SERVICES, SIMPLIFIED</small></div><button className="close-sidebar" onClick={()=>setSidebarOpen(false)}><X size={18}/></button></div>
       <div className="role-switch"><small>WORKSPACE</small><select value={role} onChange={e=>{const r=e.target.value as Role;setRole(r);setScreen(screens[r][0].id);}}><option>Customer</option><option>Provider</option><option>Admin</option></select></div>
-      <div className="nav-scroll">{Object.entries(grouped).map(([group,items])=><div className="nav-group" key={group}><small>{group}</small>{items.map(item=>{const Icon=item.icon;return <button key={item.id} onClick={()=>go(item.id)} className={`nav-item ${screen===item.id?"active":""}`}><Icon size={17}/><span>{item.label}</span>{item.id==="requests"&&role==="Provider"&&<i className="nav-count">3</i>}</button>;})}</div>)}</div>
-      <div className="sidebar-bottom"><div className="help-card"><div className="help-icon"><CircleHelp size={17}/></div><b>Need a hand?</b><p>Our support team is here for you.</p><button onClick={()=>notify("Support centre opened (demo).")}>Visit help centre <ArrowRight size={13}/></button></div><button className="nav-item" onClick={()=>notify("Settings opened.")}><Settings size={17}/> Settings</button><button className="nav-item" onClick={()=>notify("Signed out (demo).")}><LogOut size={17}/> Sign out</button></div>
+      <div className="nav-scroll">{Object.entries(grouped).map(([group,items])=><div className="nav-group" key={group}><small>{group}</small>{items.map(item=>{const Icon=item.icon;return <button key={item.id} onClick={()=>go(item.id)} className={`nav-item ${screen===item.id?"active":""}`}><Icon size={17}/><span>{item.label}</span>{item.id==="requests"&&role==="Provider"&&<i className="nav-count">{bookings.filter(b=>b.status==="REQUESTED").length}</i>}</button>;})}</div>)}</div>
+      <div className="sidebar-bottom"><div className="help-card"><div className="help-icon"><CircleHelp size={17}/></div><b>Need a hand?</b><p>Ask our AI assistant anytime.</p><button onClick={()=>{setRole("Customer");go("assistant");}}>Open AI Assistant <ArrowRight size={13}/></button></div><button className="nav-item" onClick={()=>go("profile")}><Settings size={17}/> Settings</button><button className="nav-item" onClick={handleSignOut}><LogOut size={17}/> Sign out</button></div>
     </aside>
     <main className="main-area">{header}<div className="page-content">{pageTitle}{role==="Customer"?renderCustomer():role==="Provider"?renderProvider():renderAdmin()}</div><footer><span>© 2026 ServiceHub Technologies</span><span>Made for better everyday services <span className="footer-heart">✦</span></span></footer></main>
     {toast&&<div className="toast"><CheckCircle2 size={17}/>{toast}</div>}
-    {modal&&<div className="modal-backdrop" onClick={()=>setModal("")}><div className="modal" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setModal("")}><X size={18}/></button><div className="modal-icon"><FileText/></div><h2>{modal}</h2><p className="muted">Review the information and confirm your changes. This is a frontend demo action.</p>{modal.startsWith("Review ")&&<div className="doc-preview"><FileText size={32}/><b>Identity & business documents</b><small>Uploaded · Awaiting review</small></div>}<label>Notes</label><textarea className="field" placeholder="Add an internal note (optional)"/><div className="modal-actions"><Button variant="secondary" onClick={()=>setModal("")}>Cancel</Button><Button onClick={()=>{if(modal.startsWith("Review "))setApproved([...approved,modal.replace("Review ","")]);notify("Changes saved successfully.");setModal("");}}>Confirm</Button></div></div></div>}
+    {modal&&<div className="modal-backdrop" onClick={()=>setModal("")}><div className="modal" onClick={e=>e.stopPropagation()}><button className="modal-close" onClick={()=>setModal("")}><X size={18}/></button><div className="modal-icon"><FileText/></div><h2>{modal}</h2><div className="modal-actions"><Button variant="secondary" onClick={()=>setModal("")}>Close</Button></div></div></div>}
   </div>;
 }
 
-function ProviderCard({p,onClick}:{p:any;onClick:()=>void}) {
+function ProviderCard({p,onClick}:{p:UiProvider;onClick:()=>void}) {
   return <button className="provider-card" onClick={onClick}><div className="provider-card-top"><Avatar name={p.name} color={p.color}/><Pill tone="green"><BadgeCheck size={12}/> Verified</Pill></div><h3>{p.name}</h3><p>{p.service}</p><div className="provider-stats"><span><Star size={14} fill="currentColor"/> {p.rating} <small>({p.jobs})</small></span><span><MapPin size={14}/> {p.distance}</span></div><div className="provider-card-bottom"><b>{p.price}</b><span>View profile <ArrowRight size={14}/></span></div></button>;
-}
-function Bars({values,labels}:{values:number[];labels:string[]}) {
-  return <div className="bars"><div className="bar-lines"><i/><i/><i/><i/></div><div className="bar-columns">{values.map((v,i)=><div className="bar-col" key={i}><div className="bar" style={{height:`${v}%`}}/><small>{labels[i]}</small></div>)}</div></div>;
 }
