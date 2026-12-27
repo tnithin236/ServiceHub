@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity, ArrowRight, ArrowUpRight, Bell, CalendarDays,
+  Activity, ArrowLeft, ArrowRight, ArrowUpRight, Bell, CalendarDays,
   Check, CheckCircle2, ChevronDown, ChevronRight, CreditCard,
   Download, Headphones, LayoutDashboard, LogOut, Menu, MessageCircle,
   Search, Settings, ShieldCheck, SlidersHorizontal, Star,
@@ -126,6 +126,7 @@ export default function ServiceHub() {
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [role,setRole] = useState<Role>("Customer");
   const [screen,setScreen] = useState("welcome");
+  const [historyStack, setHistoryStack] = useState<Array<{ role: Role; screen: string }>>([]);
   const [sidebarOpen,setSidebarOpen] = useState(false);
   const [search,setSearch] = useState("");
   const [activeCategorySlug, setActiveCategorySlug] = useState("");
@@ -213,7 +214,43 @@ export default function ServiceHub() {
   const [commissionCatId, setCommissionCatId] = useState("");
 
   const notify = (message:string) => { setToast(message); window.setTimeout(()=>setToast(""),3400); };
-  const go = (id:string) => { setScreen(id); setSidebarOpen(false); setShowSearchMenu(false); setShowNotifMenu(false); setShowUserMenu(false); };
+  const go = (id:string) => {
+    if (id !== screen) {
+      setHistoryStack((prev) => [...prev, { role, screen }]);
+      if (typeof window !== "undefined") {
+        window.history.pushState({ role, screen: id }, "");
+      }
+    }
+    setScreen(id);
+    setSidebarOpen(false);
+    setShowSearchMenu(false);
+    setShowNotifMenu(false);
+    setShowUserMenu(false);
+  };
+
+  const goBack = () => {
+    if (historyStack.length === 0) return;
+    const prev = historyStack[historyStack.length - 1];
+    setHistoryStack((stack) => stack.slice(0, -1));
+    setRole(prev.role);
+    setScreen(prev.screen);
+    setSidebarOpen(false);
+  };
+
+  // Sync browser Back button with in-app history
+  useEffect(() => {
+    const onPopState = () => {
+      setHistoryStack((stack) => {
+        if (stack.length === 0) return stack;
+        const prev = stack[stack.length - 1];
+        setRole(prev.role);
+        setScreen(prev.screen);
+        return stack.slice(0, -1);
+      });
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   // Close popovers on outside click & support Cmd+K
   useEffect(() => {
@@ -721,7 +758,7 @@ export default function ServiceHub() {
     </div>
   </header>;
 
-  const pageTitle = <div className="page-heading"><div><div className="eyebrow">{role} / {current.group}</div><h1>{current.label}</h1><p>{current.description}</p></div><div className="heading-actions">{role==="Customer"&&<Button onClick={()=>go("booking")}><Plus size={16}/> Book a service</Button>}{role==="Provider"&&<Button onClick={()=>go("availability")}><CalendarDays size={16}/> Manage schedule</Button>}{role==="Admin"&&<Button onClick={()=>notify("Analytics report ready.")}><Download size={16}/> Export report</Button>}</div></div>;
+  const pageTitle = <div className="page-heading"><div>{historyStack.length>0&&<div style={{marginBottom:8}}><Button small variant="secondary" onClick={goBack}><ArrowLeft size={14}/> Back</Button></div>}<div className="eyebrow">{role} / {current.group}</div><h1>{current.label}</h1><p>{current.description}</p></div><div className="heading-actions">{role==="Customer"&&<Button onClick={()=>go("booking")}><Plus size={16}/> Book a service</Button>}{role==="Provider"&&<Button onClick={()=>go("availability")}><CalendarDays size={16}/> Manage schedule</Button>}{role==="Admin"&&<Button onClick={()=>notify("Analytics report ready.")}><Download size={16}/> Export report</Button>}</div></div>;
 
   const table = (headers:string[], rows:React.ReactNode[][]) => <div className="table-wrap"><table><thead><tr>{headers.map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{r.map((c,j)=><td key={j}>{c}</td>)}</tr>)}</tbody></table></div>;
   const statCards = role==="Customer"
