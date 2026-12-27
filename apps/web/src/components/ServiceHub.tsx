@@ -832,53 +832,53 @@ export default function ServiceHub() {
         <div className="promo-strip"><div><Pill tone="light">FIRST BOOKING OFFER</Pill><h3>Good help. Great beginnings.</h3><p>Use promo code WELCOME10 at checkout for 10% off.</p></div><strong>WELCOME10</strong></div>
       </>;
 
-      case "categories": return <div className="category-grid large-grid">
-        {categories.map((c,i)=>(
-          <button className="category-card" key={c.id} onClick={()=>{setActiveCategorySlug(c.slug); setSearch(""); loadProviders(c.slug); if(c.services[0]){setSelectedServiceId(c.services[0].id);setService(c.services[0].name);setSelectedServicePricePaise(c.services[0].basePricePaise);} go("providers");}}>
-            <span className={`category-icon ${["blue","green","purple","orange"][i%4]}`}><Wrench size={22}/></span>
-            <b>{c.name}</b>
-            <small>{c.services.length} services available</small>
-          </button>
-        ))}
-      </div>;
-
-      case "providers": {
-        const activeCat = categories.find(c => c.slug === activeCategorySlug);
-        return <>
-          <div className="toolbar">
-            <div className="toolbar-search"><Search size={17}/><input placeholder="Search providers or bio..." value={search} onChange={e=>setSearch(e.target.value)}/></div>
-            <select className="field compact" value={activeCategorySlug} onChange={e=>{setActiveCategorySlug(e.target.value); loadProviders(e.target.value);}}>
-              <option value="">All categories</option>
-              {categories.map(c=><option key={c.id} value={c.slug}>{c.name}</option>)}
-            </select>
-            <select className="field compact" value={sortBy} onChange={e=>setSortBy(e.target.value)}>
-              <option value="featured">Featured &amp; top</option>
-              <option value="rating">Highest rating</option>
-              <option value="price">Lowest price</option>
-            </select>
-            <Button variant="secondary" onClick={()=>{setSearch(""); setActiveCategorySlug(""); loadProviders("");}}><SlidersHorizontal size={16}/> Reset</Button>
-          </div>
-          {activeCat && (
-            <div className="panel" style={{marginBottom:18}}>
-              <div className="section-head" style={{marginTop:0,marginBottom:8}}>
-                <div><h3>{activeCat.name} — {activeCat.services.length} services</h3><p>{activeCat.description}</p></div>
-              </div>
-              {activeCat.services.map(s=>(
-                <div className="service-line" key={s.id}>
-                  <div><b>{s.name}</b><small className="table-sub">{s.unit.replace("_"," ")}</small></div>
-                  <div style={{display:"flex",alignItems:"center",gap:10}}>
-                    <b>{formatInr(s.basePricePaise)}</b>
-                    <Button small variant="secondary" onClick={()=>{setSelectedServiceId(s.id);setService(s.name);setSelectedServicePricePaise(s.basePricePaise);if(sortedProviders[0])setSelectedProvider(sortedProviders[0]);go("booking");}}>Book</Button>
-                  </div>
-                </div>
-              ))}
+      case "categories": return <>
+        <div className="category-grid large-grid">
+          {categories.map((c,i)=>(
+            <button className="category-card" key={c.id} onClick={()=>{setActiveCategorySlug(c.slug); setSearch(""); loadProviders(c.slug); go("providers");}}>
+              <span className={`category-icon ${["blue","green","purple","orange"][i%4]}`}><Wrench size={22}/></span>
+              <b>{c.name}</b>
+              <small>{c.services.length} services available</small>
+            </button>
+          ))}
+        </div>
+        {categories.map(c=>(
+          <div className="panel" key={c.id}>
+            <div className="section-head" style={{marginTop:0,marginBottom:8}}>
+              <div><h3>{c.name} — {c.services.length} services</h3><p>{c.description}</p></div>
+              <button className="text-link" onClick={()=>{setActiveCategorySlug(c.slug); loadProviders(c.slug); go("providers");}}>View providers <ArrowRight size={14}/></button>
             </div>
-          )}
-          {sortedProviders.length === 0 ? <div className="panel"><p>No providers match this filter. Click Reset to view all.</p></div> : (
-            <div className="provider-grid">{sortedProviders.map(p=><ProviderCard key={p.id} p={p} onClick={()=>{setSelectedProvider(p);go("provider-detail");}}/>)}</div>
-          )}
-        </>;
-      }
+            {c.services.map(s=>(
+              <div className="service-line" key={s.id}>
+                <div><b>{s.name}</b><small className="table-sub">{s.unit.replace("_"," ")}</small></div>
+                <div style={{display:"flex",alignItems:"center",gap:10}}>
+                  <b>{formatInr(s.basePricePaise)}</b>
+                  <Button small variant="secondary" onClick={()=>{setSelectedServiceId(s.id);setService(s.name);setSelectedServicePricePaise(s.basePricePaise);go("booking");}}>Book</Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ))}
+      </>;
+
+      case "providers": return <>
+        <div className="toolbar">
+          <div className="toolbar-search"><Search size={17}/><input placeholder="Search providers or bio..." value={search} onChange={e=>setSearch(e.target.value)}/></div>
+          <select className="field compact" value={activeCategorySlug} onChange={e=>{setActiveCategorySlug(e.target.value); loadProviders(e.target.value);}}>
+            <option value="">All categories</option>
+            {categories.map(c=><option key={c.id} value={c.slug}>{c.name}</option>)}
+          </select>
+          <select className="field compact" value={sortBy} onChange={e=>setSortBy(e.target.value)}>
+            <option value="featured">Featured &amp; top</option>
+            <option value="rating">Highest rating</option>
+            <option value="price">Lowest price</option>
+          </select>
+          <Button variant="secondary" onClick={()=>{setSearch(""); setActiveCategorySlug(""); loadProviders("");}}><SlidersHorizontal size={16}/> Reset</Button>
+        </div>
+        {sortedProviders.length === 0 ? <div className="panel"><p>No providers match this filter. Click Reset to view all.</p></div> : (
+          <div className="provider-grid">{sortedProviders.map(p=><ProviderCard key={p.id} p={p} onClick={()=>{setSelectedProvider(p);go("provider-detail");}}/>)}</div>
+        )}
+      </>;
 
       case "provider-detail": return selectedProvider ? <>
         <div className="profile-banner"><Avatar name={selectedProvider.name} color={selectedProvider.color} /><div><h2>{selectedProvider.name} <BadgeCheck className="verified" size={18}/></h2><p>{selectedProvider.service}</p><div className="inline-meta"><span><Star size={14} fill="currentColor"/> {selectedProvider.rating}</span><span>{selectedProvider.jobs}</span><span><MapPin size={14}/> {selectedProvider.distance}</span></div></div><div className="push-right"><Pill tone="green">{selectedProvider.isFeatured ? "Featured · Verified" : "Verified"}</Pill></div></div>
