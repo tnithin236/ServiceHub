@@ -197,11 +197,16 @@ export default function ServiceHub() {
     id: string;
     businessName: string;
     verificationStatus: string;
+    documents?: Array<{ id: string; docType: string; fileUrl: string; status: string }>;
     providerServices: Array<{ id: string; pricePaise: number; service: { id: string; name: string; unit: string } }>;
     workingHours: Array<{ dayOfWeek: number; startTime: string; endTime: string; isOpen: boolean }>;
   } | null>(null);
   const [docType, setDocType] = useState("AADHAAR");
   const [docUrl, setDocUrl] = useState("https://example.com/kyc-doc.pdf");
+  const [provServiceId, setProvServiceId] = useState("");
+  const [provPriceInr, setProvPriceInr] = useState("299");
+  const [workStart, setWorkStart] = useState("09:00");
+  const [workEnd, setWorkEnd] = useState("18:00");
 
   // Admin state
   const [adminAnalytics, setAdminAnalytics] = useState<{
@@ -328,6 +333,7 @@ export default function ServiceHub() {
         if (cats[0]) setCommissionCatId(cats[0].id);
         if (cats[0]?.services[0]) {
           setSelectedServiceId(cats[0].services[0].id);
+          setProvServiceId(cats[0].services[0].id);
           setService(cats[0].services[0].name);
           setSelectedServicePricePaise(cats[0].services[0].basePricePaise);
         }
@@ -1135,11 +1141,82 @@ export default function ServiceHub() {
     }
 
     switch(screen) {
-      case "provider-dashboard": return <>{statCards}<div className="panel"><div className="section-head"><div><h3>Recent booking requests</h3><p>Live bookings for {providerProfile?.businessName ?? "your account"}</p></div><button className="text-link" onClick={()=>go("requests")}>View all</button></div>{table(["Booking","Service","Slot","Amount","Status","Action"],bookings.map(b=>[<b>{b.id.slice(0,10)}</b>,b.service,b.date,b.amount,<Pill tone={statusTone(b.status)}>{b.status}</Pill>,<div style={{display:"flex",gap:6}}>{b.status==="REQUESTED"&&<><Button small onClick={()=>handleBookingAction(b.id,"PROVIDER_ACCEPTED")}>Accept</Button><Button small variant="secondary" onClick={()=>handleBookingAction(b.id,"REJECTED")}>Reject</Button></>}{b.status==="CONFIRMED"&&<Button small onClick={()=>handleBookingAction(b.id,"PROVIDER_EN_ROUTE")}>En Route</Button>}{b.status==="PROVIDER_EN_ROUTE"&&<Button small onClick={()=>handleBookingAction(b.id,"IN_PROGRESS")}>Start</Button>}</div>]))}</div></>;
+      case "provider-dashboard": return <>
+        {statCards}
+        <div className="panel" style={{marginBottom:18}}>
+          <div className="section-head" style={{marginTop:0,marginBottom:8}}>
+            <div>
+              <h3>Manage your business — {providerProfile?.businessName ?? "Setup Profile"}</h3>
+              <p>Upload your KYC documents, add your services &amp; prices, and set working hours so customers can book you.</p>
+            </div>
+            <Pill tone={providerProfile?.verificationStatus === "VERIFIED" ? "green" : "amber"}>
+              {providerProfile?.verificationStatus ?? "PENDING"}
+            </Pill>
+          </div>
+          <div style={{display:"flex",gap:10,flexWrap:"wrap"}}>
+            <Button small onClick={()=>go("services")}><Plus size={14}/> Add Services &amp; Prices ({providerProfile?.providerServices?.length ?? 0})</Button>
+            <Button small variant="secondary" onClick={()=>go("verification")}><ShieldCheck size={14}/> Upload KYC Documents ({providerProfile?.documents?.length ?? 0})</Button>
+            <Button small variant="secondary" onClick={()=>go("availability")}><CalendarDays size={14}/> Set Working Hours</Button>
+          </div>
+        </div>
+        <div className="panel"><div className="section-head"><div><h3>Recent booking requests</h3><p>Live bookings for {providerProfile?.businessName ?? "your account"}</p></div><button className="text-link" onClick={()=>go("requests")}>View all</button></div>{bookings.length===0?<p className="muted">No customer bookings yet.</p>:table(["Booking","Service","Slot","Amount","Status","Action"],bookings.map(b=>[<b>{b.id.slice(0,10)}</b>,b.service,b.date,b.amount,<Pill tone={statusTone(b.status)}>{b.status}</Pill>,<div style={{display:"flex",gap:6}}>{b.status==="REQUESTED"&&<><Button small onClick={()=>handleBookingAction(b.id,"PROVIDER_ACCEPTED")}>Accept</Button><Button small variant="secondary" onClick={()=>handleBookingAction(b.id,"REJECTED")}>Reject</Button></>}{b.status==="CONFIRMED"&&<Button small onClick={()=>handleBookingAction(b.id,"PROVIDER_EN_ROUTE")}>En Route</Button>}{b.status==="PROVIDER_EN_ROUTE"&&<Button small onClick={()=>handleBookingAction(b.id,"IN_PROGRESS")}>Start</Button>}</div>]))}</div>
+      </>;
       case "requests": return <div className="panel"><div className="toolbar"><div><h3>Incoming requests</h3><p>Respond to customer bookings</p></div><Pill tone="amber">{bookings.filter(b=>b.status==="REQUESTED").length} awaiting</Pill></div>{bookings.length===0?<p className="muted">No bookings yet.</p>:bookings.map(b=><div className="request-card" key={b.id}><Avatar name={b.service}/><div className="request-info"><b>{b.service}</b><strong>{b.status}</strong><small>{b.date}</small></div><div className="request-price"><b>{b.amount}</b></div>{b.status==="REQUESTED"&&<><Button small onClick={()=>handleBookingAction(b.id,"PROVIDER_ACCEPTED")}>Accept</Button><Button small variant="secondary" onClick={()=>handleBookingAction(b.id,"REJECTED")}>Decline</Button></>}</div>)}</div>;
-      case "services": return <div className="panel"><h3>Your service menu</h3><p className="muted">Services configured on your provider profile</p>{table(["Service","Unit","Price"],(providerProfile?.providerServices ?? []).map(ps=>[<b>{ps.service.name}</b>,ps.service.unit,formatInr(ps.pricePaise)]))}</div>;
-      case "availability": return <div className="panel form-panel"><h3>Weekly working hours</h3><p className="muted">Standard availability: 09:00 AM – 06:00 PM (Mon–Sat)</p><Button onClick={async()=>{try{await apiFetch("/providers/working-hours",{method:"PUT",body:JSON.stringify({hours:[1,2,3,4,5,6].map(d=>({dayOfWeek:d,startTime:"09:00",endTime:"18:00",isOpen:true}))})});notify("Working hours saved to database!");}catch(err){notify((err as Error).message);}}}>Save Mon–Sat 9–6 Schedule</Button></div>;
-      case "verification": return <div className="panel form-panel"><h3>Document verification</h3><p className="muted">Current status: <strong>{providerProfile?.verificationStatus}</strong></p><label>Document type</label><select className="field" value={docType} onChange={e=>setDocType(e.target.value)}><option>AADHAAR</option><option>PAN</option><option>TRADE_LICENSE</option></select><label>Document URL</label><input className="field" value={docUrl} onChange={e=>setDocUrl(e.target.value)}/><Button onClick={async()=>{try{await apiFetch("/providers/documents",{method:"POST",body:JSON.stringify({docType,fileUrl:docUrl})});notify("Document submitted for Admin verification!");}catch(err){notify((err as Error).message);}}}>Submit document</Button></div>;
+      case "services": return <div className="detail-columns">
+        <div className="panel form-panel">
+          <h3>Add or update a service</h3>
+          <p className="muted">Pick a service from the catalog and set your price.</p>
+          <label>Service</label>
+          <select className="field" value={provServiceId} onChange={e=>setProvServiceId(e.target.value)}>
+            {allServices.map(s=><option key={s.id} value={s.id}>{s.categoryName} — {s.name} (Base: {formatInr(s.basePricePaise)})</option>)}
+          </select>
+          <label>Your price (₹)</label>
+          <input className="field" type="number" min="10" value={provPriceInr} onChange={e=>setProvPriceInr(e.target.value)} placeholder="299"/>
+          <Button onClick={async()=>{
+            try{
+              const existing = (providerProfile?.providerServices ?? []).map(ps=>({serviceId:ps.service.id,pricePaise:ps.pricePaise}));
+              const pricePaise = Math.round(Number(provPriceInr) * 100);
+              const merged = [...existing.filter(x=>x.serviceId!==provServiceId), {serviceId:provServiceId, pricePaise}];
+              await apiFetch("/providers/services",{method:"PUT",body:JSON.stringify({services:merged})});
+              if(authUser) await refreshAuthedData(authUser);
+              notify("Service added to your menu!");
+            }catch(err){notify((err as Error).message);}
+          }}><Plus size={15}/> Save service</Button>
+        </div>
+        <div className="panel">
+          <h3>Your active service menu ({providerProfile?.providerServices?.length ?? 0})</h3>
+          {(providerProfile?.providerServices?.length ?? 0) === 0 ? <p className="muted">No services added yet. Add one on the left!</p> : table(["Service","Unit","Your Price"],(providerProfile?.providerServices ?? []).map(ps=>[<b>{ps.service.name}</b>,ps.service.unit.replace("_"," "),formatInr(ps.pricePaise)]))}
+        </div>
+      </div>;
+      case "availability": return <div className="panel form-panel" style={{maxWidth:520}}>
+        <h3>Weekly working hours</h3>
+        <p className="muted">Set your Mon–Sat working hours so customers can book available slots.</p>
+        <label>Start time</label>
+        <input className="field" type="time" value={workStart} onChange={e=>setWorkStart(e.target.value)}/>
+        <label>End time</label>
+        <input className="field" type="time" value={workEnd} onChange={e=>setWorkEnd(e.target.value)}/>
+        <Button onClick={async()=>{try{await apiFetch("/providers/working-hours",{method:"PUT",body:JSON.stringify({hours:[1,2,3,4,5,6].map(d=>({dayOfWeek:d,startTime:workStart,endTime:workEnd,isOpen:true}))})});if(authUser)await refreshAuthedData(authUser);notify("Working hours saved!");}catch(err){notify((err as Error).message);}}}>Save Mon–Sat Schedule</Button>
+      </div>;
+      case "verification": return <div className="detail-columns">
+        <div className="panel form-panel">
+          <h3>Upload KYC document</h3>
+          <p className="muted">Status: <Pill tone={providerProfile?.verificationStatus === "VERIFIED" ? "green" : "amber"}>{providerProfile?.verificationStatus ?? "PENDING"}</Pill></p>
+          <label>Document type</label>
+          <select className="field" value={docType} onChange={e=>setDocType(e.target.value)}><option>AADHAAR</option><option>PAN</option><option>TRADE_LICENSE</option></select>
+          <label>Document file / URL</label>
+          <input className="field" value={docUrl} onChange={e=>setDocUrl(e.target.value)} placeholder="https://..."/>
+          <Button onClick={async()=>{try{await apiFetch("/providers/documents",{method:"POST",body:JSON.stringify({docType,fileUrl:docUrl})});if(authUser)await refreshAuthedData(authUser);notify("Document submitted for Admin verification!");}catch(err){notify((err as Error).message);}}}>Submit document</Button>
+        </div>
+        <div className="panel">
+          <h3>Submitted documents ({providerProfile?.documents?.length ?? 0})</h3>
+          {(providerProfile?.documents?.length ?? 0) === 0 ? <p className="muted">No documents uploaded yet.</p> : (providerProfile?.documents ?? []).map(d=>(
+            <div className="service-line" key={d.id}>
+              <div><b>{d.docType}</b><small className="table-sub">{d.fileUrl}</small></div>
+              <Pill tone={d.status === "VERIFIED" ? "green" : "amber"}>{d.status}</Pill>
+            </div>
+          ))}
+        </div>
+      </div>;
       case "earnings": return <>{statCards}<div className="panel"><h3>Completed &amp; confirmed jobs</h3>{table(["Booking","Service","Amount","Status"],bookings.map(b=>[<b>{b.id.slice(0,10)}</b>,b.service,b.amount,<Pill tone={statusTone(b.status)}>{b.status}</Pill>]))}</div></>;
       default: return null;
     }
