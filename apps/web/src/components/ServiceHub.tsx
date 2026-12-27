@@ -112,11 +112,12 @@ function mapRoleToUi(role?: AuthUser["role"]): Role {
   return "Customer";
 }
 
-function normalizePhone(raw: string): string {
-  const cleaned = raw.replace(/\s+/g, "");
-  if (cleaned.startsWith("+")) return cleaned;
+function normalizePhone(raw: string): string | null {
+  const cleaned = raw.replace(/[\s-]+/g, "");
+  if (/^\+91\d{10}$/.test(cleaned)) return cleaned;
+  if (/^91\d{10}$/.test(cleaned)) return `+${cleaned}`;
   if (/^\d{10}$/.test(cleaned)) return `+91${cleaned}`;
-  return `+${cleaned}`;
+  return null;
 }
 
 export default function ServiceHub() {
@@ -420,6 +421,10 @@ export default function ServiceHub() {
   async function handleSendOtp(phoneOverride?: string, roleOverride?: "CUSTOMER" | "PROVIDER") {
     try {
       const normalized = normalizePhone(phoneOverride ?? otpPhone);
+      if (!normalized) {
+        notify("Please enter a valid 10-digit mobile number (e.g. 9876543210 or +919876543210).");
+        return;
+      }
       setOtpPhone(normalized);
       const targetRole = roleOverride ?? otpRole;
       const res = await apiFetch<{ message: string; devOtp?: string }>("/auth/otp/request", {
@@ -441,6 +446,10 @@ export default function ServiceHub() {
   async function handleVerifyOtp(phoneOverride?: string, otpOverride?: string, roleOverride?: "CUSTOMER" | "PROVIDER") {
     try {
       const normalized = normalizePhone(phoneOverride ?? otpPhone);
+      if (!normalized) {
+        notify("Please enter a valid 10-digit mobile number.");
+        return;
+      }
       const code = otpOverride ?? otpCode;
       const targetRole = roleOverride ?? otpRole;
       const res = await apiFetch<{ accessToken: string; refreshToken: string; user: AuthUser }>("/auth/otp/verify", {

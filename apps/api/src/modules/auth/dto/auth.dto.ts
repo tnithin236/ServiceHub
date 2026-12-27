@@ -3,8 +3,8 @@ import { UserRole } from '@prisma/client';
 
 export class RequestOtpDto {
   @IsString()
-  @Matches(/^\+?[1-9]\d{7,14}$/, {
-    message: 'phone must be a valid E.164 phone number (e.g. +919876543210)',
+  @Matches(/^\+91\d{10}$/, {
+    message: 'phone must be +91 followed by a 10-digit mobile number',
   })
   phone: string;
 
@@ -15,8 +15,8 @@ export class RequestOtpDto {
 
 export class VerifyOtpDto {
   @IsString()
-  @Matches(/^\+?[1-9]\d{7,14}$/, {
-    message: 'phone must be a valid E.164 phone number (e.g. +919876543210)',
+  @Matches(/^\+91\d{10}$/, {
+    message: 'phone must be +91 followed by a 10-digit mobile number',
   })
   phone: string;
 
