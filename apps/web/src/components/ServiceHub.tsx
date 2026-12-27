@@ -165,11 +165,18 @@ export default function ServiceHub() {
   const [newAddrLabel, setNewAddrLabel] = useState("Home");
   const [newAddrLine1, setNewAddrLine1] = useState("");
 
-  // Auth OTP state
+  // Auth OTP & Sign Up state
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [otpPhone, setOtpPhone] = useState("+919876543210");
   const [otpRole, setOtpRole] = useState<"CUSTOMER" | "PROVIDER">("CUSTOMER");
   const [otpCode, setOtpCode] = useState("");
   const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
+  const [signupName, setSignupName] = useState("");
+  const [signupEmail, setSignupEmail] = useState("");
+  const [signupCity, setSignupCity] = useState("Bengaluru");
+  const [signupAddress, setSignupAddress] = useState("");
+  const [signupBusiness, setSignupBusiness] = useState("");
+  const [signupRadiusKm, setSignupRadiusKm] = useState("10");
 
   // AI Assistant state
   const [chat,setChat] = useState("");
@@ -456,17 +463,60 @@ export default function ServiceHub() {
         method: "POST",
         body: JSON.stringify({ phone: normalized, otp: code, role: targetRole, deviceInfo: "ServiceHub-Web" }),
       });
-      saveAuth(res.accessToken, res.refreshToken, res.user);
-      setAuthUser(res.user);
-      setProfileName(res.user.name ?? "");
-      setProfileEmail(res.user.email ?? "");
-      const nextRole = mapRoleToUi(res.user.role);
+
+      let signedInUser = res.user;
+      saveAuth(res.accessToken, res.refreshToken, signedInUser);
+
+      // Save role-specific Sign Up details if in signup mode
+      if (!otpOverride && authMode === "signup") {
+        if (signupName.trim() || signupEmail.trim()) {
+          signedInUser = await apiFetch<AuthUser>("/users/me", {
+            method: "PATCH",
+            body: JSON.stringify({
+              ...(signupName.trim() ? { name: signupName.trim() } : {}),
+              ...(signupEmail.trim() ? { email: signupEmail.trim() } : {}),
+            }),
+          }).catch(() => signedInUser);
+          saveAuth(res.accessToken, res.refreshToken, signedInUser);
+        }
+
+        if (targetRole === "CUSTOMER" && signupAddress.trim()) {
+          await apiFetch("/users/me/addresses", {
+            method: "POST",
+            body: JSON.stringify({
+              label: "Home",
+              line1: signupAddress.trim(),
+              city: signupCity.trim() || "Bengaluru",
+              pincode: "560001",
+              latitude: 12.9716,
+              longitude: 77.5946,
+              isDefault: true,
+            }),
+          }).catch(() => {});
+        } else if (targetRole === "PROVIDER" && signupBusiness.trim()) {
+          await apiFetch("/providers/profile", {
+            method: "POST",
+            body: JSON.stringify({
+              businessName: signupBusiness.trim(),
+              city: signupCity.trim() || "Bengaluru",
+              serviceRadiusKm: Number(signupRadiusKm) || 10,
+              latitude: 12.9716,
+              longitude: 77.5946,
+            }),
+          }).catch(() => {});
+        }
+      }
+
+      setAuthUser(signedInUser);
+      setProfileName(signedInUser.name ?? "");
+      setProfileEmail(signedInUser.email ?? "");
+      const nextRole = mapRoleToUi(signedInUser.role);
       setRole(nextRole);
       setNotifications((prev) => [
-        { id: `login-${Date.now()}`, title: `Signed in as ${res.user.role}`, detail: res.user.phone, unread: true, targetScreen: nextRole === "Admin" ? "overview" : nextRole === "Provider" ? "provider-dashboard" : "my-bookings" },
+        { id: `login-${Date.now()}`, title: `Signed in as ${signedInUser.role}`, detail: signedInUser.phone, unread: true, targetScreen: nextRole === "Admin" ? "overview" : nextRole === "Provider" ? "provider-dashboard" : "my-bookings" },
         ...prev,
       ]);
-      notify(`Welcome ${res.user.name ?? res.user.phone}!`);
+      notify(`Welcome ${signedInUser.name ?? signedInUser.phone}!`);
       go(nextRole === "Admin" ? "overview" : nextRole === "Provider" ? "provider-dashboard" : "welcome");
     } catch (err) {
       notify((err as Error).message);
@@ -782,17 +832,46 @@ export default function ServiceHub() {
     switch(screen) {
       case "login": return <div className="auth-card">
         <div className="brand-mark"><Wrench/></div>
-        <h2>{authUser ? "Active Session" : "Welcome to ServiceHub"}</h2>
-        <p>{authUser ? `Signed in as ${authUser.name ?? authUser.phone} (${authUser.role})` : "Enter your phone number to receive a 6-digit OTP, or use 1-click demo accounts below."}</p>
+        <h2>{authUser ? "Active Session" : authMode === "signup" ? "Create your account" : "Welcome back"}</h2>
+        <p>{authUser ? `Signed in as ${authUser.name ?? authUser.phone} (${authUser.role})` : authMode === "signup" ? "Choose your role and enter your details to get started." : "Sign in with your 10-digit mobile number."}</p>
         {!authUser ? (
           <>
-            <label>Account type</label>
-            <select className="field" value={otpRole} onChange={e=>setOtpRole(e.target.value as "CUSTOMER"|"PROVIDER")}>
-              <option value="CUSTOMER">Customer</option>
-              <option value="PROVIDER">Service Provider</option>
-            </select>
-            <label>Mobile number</label>
-            <input className="field" value={otpPhone} onChange={e=>setOtpPhone(e.target.value)} placeholder="+919876543210"/>
+            <div className="tabs" style={{marginBottom:6}}>
+              <button className={authMode==="signin"?"active":""} onClick={()=>setAuthMode("signin")}>Sign in</button>
+              <button className={authMode==="signup"?"active":""} onClick={()=>setAuthMode("signup")}>Sign up</button>
+            </div>
+            <label>I am a</label>
+            <div className="tabs" style={{marginBottom:4}}>
+              <button className={otpRole==="CUSTOMER"?"active":""} onClick={()=>setOtpRole("CUSTOMER")}>Customer</button>
+              <button className={otpRole==="PROVIDER"?"active":""} onClick={()=>setOtpRole("PROVIDER")}>Service Provider</button>
+            </div>
+            {authMode === "signup" && (
+              <>
+                <label>Full name</label>
+                <input className="field" value={signupName} onChange={e=>setSignupName(e.target.value)} placeholder="Your full name"/>
+                {otpRole === "CUSTOMER" ? (
+                  <>
+                    <label>Email (optional)</label>
+                    <input className="field" value={signupEmail} onChange={e=>setSignupEmail(e.target.value)} placeholder="you@example.com"/>
+                    <label>Street address</label>
+                    <input className="field" value={signupAddress} onChange={e=>setSignupAddress(e.target.value)} placeholder="e.g. 12 MG Road"/>
+                    <label>City</label>
+                    <input className="field" value={signupCity} onChange={e=>setSignupCity(e.target.value)} placeholder="Bengaluru"/>
+                  </>
+                ) : (
+                  <>
+                    <label>Business / shop name</label>
+                    <input className="field" value={signupBusiness} onChange={e=>setSignupBusiness(e.target.value)} placeholder="e.g. Arun AC Services"/>
+                    <label>City</label>
+                    <input className="field" value={signupCity} onChange={e=>setSignupCity(e.target.value)} placeholder="Bengaluru"/>
+                    <label>Service radius (km)</label>
+                    <input className="field" type="number" min="1" max="100" value={signupRadiusKm} onChange={e=>setSignupRadiusKm(e.target.value)}/>
+                  </>
+                )}
+              </>
+            )}
+            <label>Mobile number (10 digits)</label>
+            <input className="field" value={otpPhone} onChange={e=>setOtpPhone(e.target.value)} placeholder="9876543210"/>
             <Button onClick={()=>handleSendOtp()}>Send OTP</Button>
             {devOtpHint&&<Pill tone="blue">Dev OTP: {devOtpHint}</Pill>}
             <label>Enter OTP</label>
